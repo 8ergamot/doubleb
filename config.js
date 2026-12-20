@@ -14,7 +14,7 @@
    ========================================================= */
 
 const SITE_NAME = 'Double B';
-const SITE_URL = 'https://8ergamot.github.io/doubleb/';
+const SITE_URL = 'https://b-side.today/';
 
 const SUPABASE_URL = 'https://jbqyqkreultjvmdmivhk.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_L1cPoyxUrRLBdcGqieJvOQ_GEe4RO73';

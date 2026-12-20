@@ -118,7 +118,7 @@ img { max-width: 100%; height: auto; }
 .side-stack   { grid-area: stack; display: flex; flex-direction: column; gap: 22px; }
 
 @media (max-width: 1099px) {
-  .site-head { grid-template-columns: 220px minmax(0, 1fr); }
+  .site-head { grid-template-columns: minmax(0, 1fr); }  /* 태블릿: 큰 로고 한 줄, 그 아래 메뉴 */
 
   .layout {
     grid-template-columns: 220px minmax(0, 1fr);
@@ -2528,7 +2528,6 @@ dialog::backdrop { background: rgba(255, 214, 234, 0.6); }
 /* ---------- 30. 중간 화면 · 휴대폰 ---------- */
 @media (max-width: 1099px) {
   .fake-search { display: none; }
-  .site-title { font-size: 36px; }  /* 왼쪽 칸이 좁아서 로고를 조금 작게 */
 }
 
 @media (max-width: 759px) {
