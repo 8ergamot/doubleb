@@ -14,7 +14,7 @@
    ========================================================= */
 
 const SITE_NAME = 'Double B';
-const SITE_URL = '';      // 예: 'https://example.com/'
+const SITE_URL = 'https://8ergamot.github.io/doubleb/';
 
 const SUPABASE_URL = '';  // 예: 'https://abcdefgh.supabase.co'
 const SUPABASE_KEY = '';  // 예: 'sb_publishable_...'
