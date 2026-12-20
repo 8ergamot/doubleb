@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <!-- 브라우저 탭 제목: config.js 의 SITE_NAME 으로 자동으로 바뀌어요 -->
+  <title>Double B</title>
+
+  <!-- 탭 아이콘: 주인이 로그인하면 프로필 사진으로 자동으로 만들어져요 -->
+  <link rel="icon" id="site-icon" href="data:,">
+
+  <!-- 휴대폰 홈 화면 아이콘 · 카톡 등에 주소를 붙였을 때 뜨는 미리보기
+       아래 글자는 자동으로 안 바뀌어요. 사이트를 올리기 전에 직접 고쳐 주세요.
+       · Double B → 사이트 이름 (이미 바꿔 두었어요)
+       · https://example.com/ → 사이트 주소
+       · YOUR-PROJECT-ID → Supabase 프로젝트 주소 (config.js 의 SUPABASE_URL 과 같은 것) -->
+  <link rel="apple-touch-icon" href="https://YOUR-PROJECT-ID.supabase.co/storage/v1/object/public/photos/site-icon.png">
+  <meta name="description" content="Double B">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Double B">
+  <meta property="og:title" content="Double B">
+  <meta property="og:description" content="Double B">
+  <meta property="og:url" content="https://example.com/">
+  <meta property="og:image" content="https://YOUR-PROJECT-ID.supabase.co/storage/v1/object/public/photos/site-preview.jpg">
+  <meta property="og:image:width" content="600">
+  <meta property="og:image:height" content="600">
+  <meta name="twitter:card" content="summary">
+
+  <!-- 도트 글꼴 "갈무리"를 인터넷에서 불러와요 -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/galmuri.css">
+
+  <!-- 모양 담당 파일 (핑크 Y2K · 윈도우98 디자인) -->
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!--
+  이 파일은 홈페이지의 "뼈대"예요. 모양(글꼴·색·창 모양)은 style.css 가 맡아요.
+  글·사진·게시판 내용은 여기에 적지 않아요.
+  맨 위 상단바의 "✎ 주인 로그인"으로 로그인하면 글쓰기·사진 올리기 버튼이 생겨요.
+  로그인한 뒤 "✎ 꾸미기"를 누르면 이름·소개글·BGM·디데이 같은 내용을 화면에서 바로 고칠 수 있어요.
+  script.js 가 id 로 찾는 칸이 많아요. 디자인을 바꿀 때 id 는 그대로 두세요.
+
+  ✎ 표시가 붙은 영어 문구(흐르는 글씨, 창 제목 등)는 꾸밈 글자라서 여기서 마음대로 바꿔도 돼요.
+-->
+
+<!-- 인트로 화면: 주소 뒤에 #home 같은 게 없이 들어오면 먼저 떠요. 누르면 홈으로 들어가요.
+     그림은 꾸미기 모드 → 홈 맨 아래 "그림 설정"에서 정해요. 그림이 없으면 바로 홈이 떠요. -->
+<div class="intro" id="intro" role="button" tabindex="0" aria-label="눌러서 홈으로 들어가기" hidden>
+  <div class="intro-inner">
+    <div class="intro-pic" id="intro-pic"></div>
+    <p class="intro-text" id="intro-text"></p>
+  </div>
+</div>
+<script>
+  // 홈 화면이 먼저 번쩍 보이지 않게, 주소 뒤에 # 이 없으면 인트로 자리를 미리 깔아 둬요
+  if (!location.hash) document.getElementById('intro').hidden = false;
+</script>
+
+<!-- 꾸미기 모드일 때만 위에 나타나는 안내 띠 -->
+<div class="edit-bar" id="edit-bar" hidden>
+  <span>✎ 꾸미기 모드예요. 바꾼 내용은 바로 저장돼요.</span>
+  <span class="save-status" id="save-status" aria-live="polite"></span>
+  <button class="link-btn" id="logout" type="button">로그아웃</button>
+  <button class="btn" id="edit-done" type="button">꾸미기 끝내기</button>
+</div>
+
+<!-- ===================== 맨 위: 상단바 (주소창 · 흐르는 글씨 · 방문자 · 로그인) ===================== -->
+<div class="topbar">
+  <p class="address">
+    <span class="address-globe" aria-hidden="true"></span>
+    <span class="sr-only">지금 주소: </span>
+    <span class="address-text" id="address-text"></span>
+  </p>
+  <!-- ✎ 흐르는 글씨: 두 줄이 똑같아야 끊기지 않고 이어져요 -->
+  <div class="ticker" aria-hidden="true">
+    <div class="ticker-track">
+      <span>WELCOME 2 MY HOMEPAGE ♡ 방명록 남기고 가요 ★ STAY CUTE ♡ MADE 4 THE INTERNET ★</span>
+      <span>WELCOME 2 MY HOMEPAGE ♡ 방명록 남기고 가요 ★ STAY CUTE ♡ MADE 4 THE INTERNET ★</span>
+    </div>
+  </div>
+  <p class="counter">
+    <span>TODAY <b id="today-count">-</b></span>
+    <span>TOTAL <b id="total-count">-</b></span>
+  </p>
+  <p class="topbar-login">
+    <button class="link-btn" type="button" id="edit-toggle">✎ 주인 로그인</button>
+    <span id="owner-links" hidden> · <button class="link-btn" type="button" id="foot-logout">로그아웃</button></span>
+  </p>
+  <span class="topbar-smile" aria-hidden="true"></span>
+</div>
+
+<!-- 연결 문제 · 연습 모드를 알려 주는 띠 (평소엔 숨어 있어요) -->
+<p class="notice" id="notice" role="status" hidden></p>
+
+<!-- ===================== 제목 · 카테고리 · 가짜 검색창 ===================== -->
+<header class="site-head">
+  <h1 class="site-title"><span class="site-logo" data-site-name>Double B</span></h1>
+  <nav class="tabs" aria-label="메뉴">
+    <button class="tab" type="button" data-page="home" aria-current="true">홈</button>
+    <button class="tab" type="button" data-page="profile" aria-current="false">프로필</button>
+    <button class="tab" type="button" data-page="characters" aria-current="false">캐릭터</button>
+    <button class="tab" type="button" data-page="diary" aria-current="false">다이어리</button>
+    <button class="tab" type="button" data-page="photos" aria-current="false">사진첩</button>
+    <button class="tab" type="button" data-page="board" aria-current="false">게시판</button>
+    <button class="tab" type="button" data-page="guestbook" aria-current="false">방명록</button>
+    <button class="tab" type="button" data-page="calendar" aria-current="false">캘린더</button>
+  </nav>
+  <!-- 꾸밈용 가짜 검색창이에요 (눌러도 아무 일도 안 일어나요) -->
+  <div class="fake-search" aria-hidden="true">
+    <span class="fake-search-box">search my homepage<i class="caret"></i></span>
+    <span class="fake-search-btn"></span>
+  </div>
+</header>
+
+<div class="layout">
+
+  <!-- ===================== 왼쪽 위: 프로필 창 ===================== -->
+  <aside class="side win" aria-label="프로필">
+    <p class="win-bar" aria-hidden="true">profile.exe</p>
+    <div class="win-body">
+      <div class="profile-photo-wrap">
+        <div class="profile-photo" id="profile-photo"></div>
+        <div class="owner-only photo-tools">
+          <button class="mini-btn" type="button" id="profile-photo-btn">사진 바꾸기</button>
+          <button class="mini-btn danger" type="button" id="profile-photo-remove">지우기</button>
+          <input type="file" id="profile-photo-input" accept="image/*" hidden>
+        </div>
+      </div>
+
+      <p class="owner-name" id="owner-name"></p>
+      <p class="side-status" aria-hidden="true">status: on-line <i></i></p>
+
+      <!-- 자유롭게 쓰는 자기소개 -->
+      <div class="free-text side-text" id="side-text"></div>
+
+      <section class="side-box">
+        <h3 class="side-head">NOW</h3>
+        <div class="side-box-body" id="now-rows"></div>
+      </section>
+    </div>
+  </aside>
+
+  <!-- ===================== 왼쪽 아래: 배너 모음 창 (배너가 없으면 손님에게는 통째로 숨어요) ===================== -->
+  <aside class="side-banners win" aria-label="배너">
+    <p class="win-bar" aria-hidden="true">banners ♡</p>
+    <div class="win-body">
+      <!-- 내 배너 (친구들이 가져가는 배너) — 꾸미기 모드에서 올려요 -->
+      <div class="banner-sec" id="my-banner-sec" hidden>
+        <h3 class="sec-title">내 배너</h3>
+        <div class="my-banner" id="my-banner"></div>
+      </div>
+
+      <!-- 링크 배너 (친구 홈피 배너) — 꾸미기 모드에서 등록해요 -->
+      <div class="banner-sec" id="banner-sec" hidden>
+        <h3 class="sec-title">링크 배너</h3>
+        <div class="banner-list" id="banner-list"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ===================== 가운데: 메인 그림 + 내용 창 (페이지들) ===================== -->
+  <main class="content-panel">
+
+    <!-- 메인 그림: 홈에서만 보여요. 꾸미기 모드 → 홈 맨 아래 "그림 설정"에서 올려요.
+         그림을 안 올리면 아래 기본 배너가 보여요 -->
+    <div class="hero" id="home-hero">
+      <div class="hero-pic" id="hero-pic"></div>
+      <div class="hero-default" aria-hidden="true">
+        <p class="hero-kicker">★ LIGHTHEAVYWEIGHT ★</p>
+        <p class="hero-title" data-site-name>Double B</p>
+        <p class="hero-sub">your one and only champion</p>
+      </div>
+    </div>
+
+    <!-- 홈 -->
+    <section class="page is-active" id="page-home">
+      <h2 class="sec-title">홈</h2>
+      <div class="free-text welcome" id="welcome-text"></div>
+
+      <h3 class="sec-title">최근 소식</h3>
+      <ul class="news" id="news-list"></ul>
+
+      <h3 class="sec-title">최근 사진</h3>
+      <div class="recent-photos" id="recent-photos"></div>
+
+      <!-- 그림 설정 (꾸미기 모드에서만 보여요): 메인 그림 · 인트로 -->
+      <div class="banner-sec" id="intro-setting" hidden>
+        <h3 class="sec-title">그림 설정 (메인 그림 · 인트로)</h3>
+        <div class="intro-edit" id="intro-edit"></div>
+      </div>
+    </section>
+
+    <!-- 프로필 -->
+    <section class="page" id="page-profile">
+      <h2 class="sec-title">프로필</h2>
+      <div class="profile-rows" id="profile-rows"></div>
+      <h3 class="sec-title">자기소개</h3>
+      <div class="free-text" id="profile-intro"></div>
+    </section>
+
+    <!-- 캐릭터: 캐릭터 두 명 · 타임라인 · 소중한 물건 · 대화 (꾸미기 모드에서 모두 고칠 수 있어요) -->
+    <section class="page" id="page-characters">
+      <h2 class="sec-title">캐릭터</h2>
+      <p class="empty" id="ns-empty" hidden>아직 준비 중이에요.</p>
+      <div class="ns-chars" id="ns-chars"></div>
+
+      <div class="ns-sec" id="ns-timeline-sec">
+        <h3 class="sec-title">타임라인</h3>
+        <div id="ns-timeline"></div>
+      </div>
+
+      <div class="ns-sec" id="ns-items-sec">
+        <h3 class="sec-title">소중한 물건</h3>
+        <div id="ns-items"></div>
+      </div>
+
+      <div class="ns-sec" id="ns-talk-sec">
+        <h3 class="sec-title">대화</h3>
+        <div id="ns-talk"></div>
+      </div>
+    </section>
+
+    <!-- 다이어리 (일기 하나 열기: …/#diary/일기번호) -->
+    <section class="page" id="page-diary">
+      <h2 class="sec-title">다이어리</h2>
+      <div class="writer-only toolbar">
+        <button class="btn" type="button" id="diary-new">+ 새 일기</button>
+      </div>
+      <div id="diary-editor"></div>
+      <div id="diary-list"></div>
+    </section>
+
+    <!-- 사진첩 (사진 하나 보기: …/#album/사진번호) -->
+    <section class="page" id="page-photos">
+      <h2 class="sec-title">사진첩</h2>
+      <p class="hint">사진을 누르면 크게 보고 댓글도 달 수 있어요.</p>
+      <p class="hint owner-only photo-order-hint">순서 바꾸기: 사진을 끌어다 다른 사진 자리에 놓아요. 휴대폰은 사진 위 손잡이(≡)를 끌어요. ◀ ▶ 로 한 칸씩 옮겨도 돼요. (★ 메인 카테고리 사진은 메인 사진끼리만 자리를 바꿔요)</p>
+      <!-- 카테고리 버튼 줄 (★ 메인 카테고리 사진이 늘 맨 앞에 와요) -->
+      <div class="board-cats photo-cats" id="photo-cats" hidden></div>
+      <div id="photo-cat-manager"></div>
+      <div class="writer-only toolbar">
+        <button class="btn" type="button" id="photo-add">+ 사진 올리기</button>
+        <span class="toolbar-note" id="photo-status">여러 장을 한 번에 골라도 돼요.</span>
+        <input type="file" id="photo-input" accept="image/*" multiple hidden>
+      </div>
+      <!-- 사진 하나 보기 — 이때는 위 안내·버튼과 목록이 숨어요 -->
+      <div id="photo-view"></div>
+      <div class="gallery" id="gallery"></div>
+    </section>
+
+    <!-- 게시판 (글 하나 보기: …/#board/글번호) -->
+    <section class="page" id="page-board">
+      <h2 class="sec-title">게시판</h2>
+      <div class="board-cats" id="board-cats"></div>
+      <div id="board-cat-manager"></div>
+      <div id="board-view"></div>
+    </section>
+
+    <!-- 방명록 -->
+    <section class="page" id="page-guestbook">
+      <h2 class="sec-title">방명록</h2>
+      <!-- 방명록 · 타임캡슐 오가기 -->
+      <p class="gb-switch">
+        <a class="gb-switch-btn" href="#guestbook" aria-current="page">방명록</a>
+        <a class="gb-switch-btn" href="#timecapsule">타임캡슐 편지</a>
+      </p>
+      <form class="gb-form" id="gb-form">
+        <label class="sr-only" for="gb-writer">이름</label>
+        <input id="gb-writer" name="writer" type="text" placeholder="이름" maxlength="20" required>
+        <label class="sr-only" for="gb-message">남길 말</label>
+        <textarea id="gb-message" name="message" placeholder="한 줄 남겨 주세요" maxlength="300" required></textarea>
+        <div class="gb-actions">
+          <!-- 비밀글: 저장소에 비밀글 설정이 되어 있을 때만 보여요 -->
+          <label class="gb-secret" id="gb-secret-wrap" hidden>
+            <input type="checkbox" id="gb-secret" name="secret">
+            <span>비밀글 (주인만 볼 수 있어요)</span>
+          </label>
+          <button class="btn" type="submit">남기기</button>
+        </div>
+        <p class="gb-status" id="gb-status" aria-live="polite"></p>
+      </form>
+
+      <!-- 손님들이 남긴 글이 여기에 쌓여요 -->
+      <div id="gb-list"></div>
+    </section>
+
+    <!-- 타임캡슐 편지 (…/#timecapsule): 정해 둔 날이 돼야 열리는 편지. 메뉴에서는 방명록 탭 안에 있어요 -->
+    <section class="page" id="page-capsule">
+      <h2 class="sec-title">타임캡슐 편지</h2>
+      <p class="gb-switch">
+        <a class="gb-switch-btn" href="#guestbook">방명록</a>
+        <a class="gb-switch-btn" href="#timecapsule" aria-current="page">타임캡슐 편지</a>
+      </p>
+      <p class="hint">정해 둔 날이 돼야 열리는 편지예요. 열리기 전에는 주인도 못 읽어요.</p>
+      <div id="capsule-form"></div>
+      <div id="capsule-list"></div>
+    </section>
+
+    <!-- 캘린더: 주인이 넣은 일정 + 디데이 기념일 -->
+    <section class="page" id="page-calendar">
+      <h2 class="sec-title">캘린더</h2>
+      <div class="cal-head">
+        <button class="mini-btn cal-nav" type="button" id="cal-prev" aria-label="지난달">◀</button>
+        <h3 class="cal-month" id="cal-month" aria-live="polite"></h3>
+        <button class="mini-btn cal-nav" type="button" id="cal-next" aria-label="다음 달">▶</button>
+        <button class="mini-btn cal-today-btn" type="button" id="cal-today">오늘</button>
+      </div>
+      <div class="cal-grid" id="cal-grid"></div>
+      <p class="hint cal-hint">날짜를 누르면 그날 일정을 볼 수 있어요. ♥는 디데이 기념일이에요.</p>
+      <div class="cal-day" id="cal-day"></div>
+    </section>
+  </main>
+
+  <!-- ===================== 오른쪽: 새 메시지 · BGM · 디데이 · 클릭 미 ===================== -->
+  <div class="side-stack">
+
+    <!-- 새 메시지 창: 방명록 · 사진첩 바로가기 -->
+    <section class="widget msg-window" aria-label="바로가기">
+      <h2 class="widget-title">new message!</h2>
+      <div class="msg-body">
+        <span class="msg-heart" aria-hidden="true"></span>
+        <p class="msg-text">you have<br>(1) new message<br><span class="msg-sub">테스트 중입니다</span></p>
+      </div>
+      <p class="quick-links">
+        <button class="btn" type="button" data-go="guestbook">ok</button>
+        <button class="mini-btn" type="button" data-go="photos">사진첩 구경</button>
+      </p>
+    </section>
+
+    <!-- 미니 BGM: 유튜브 링크로 만드는 플레이리스트 -->
+    <section class="widget bgm-window" aria-label="배경음악">
+      <h2 class="widget-title">now playing</h2>
+      <!-- 지금 곡: 작은 표지 + 제목·가수 -->
+      <div class="bgm-now">
+        <div class="bgm-cover" id="bgm-cover"><span class="bgm-cover-empty">♪</span></div>
+        <div class="bgm-now-text">
+          <p class="bgm-song" id="bgm-song"></p>
+          <p class="bgm-artist" id="bgm-artist"></p>
+        </div>
+        <!-- 유튜브 플레이어: 소리만 쓰고 화면은 숨겨요.
+             휴대폰에서 재생이 막히면 이 자리에 잠깐 나타나서 직접 누를 수 있어요 -->
+        <div class="bgm-hidden-player" id="bgm-hidden-player" aria-hidden="true"><div id="bgm-player"></div></div>
+      </div>
+
+      <div class="bgm-info">
+        <div class="bgm-progress" id="bgm-progress" role="slider" tabindex="0" aria-label="재생 위치" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="bgm-bar"></i></div>
+        <p class="bgm-times"><span id="bgm-cur">00:00</span> / <span id="bgm-dur">00:00</span></p>
+        <div class="bgm-controls">
+          <button class="bgm-ctrl" type="button" id="bgm-shuffle" aria-pressed="false" aria-label="섞어 듣기" title="섞어 듣기">⤨</button>
+          <button class="bgm-ctrl" type="button" id="bgm-prev" aria-label="이전 곡" title="이전 곡">◁◁</button>
+          <button class="bgm-ctrl play" type="button" id="bgm-play" aria-label="재생">▶</button>
+          <button class="bgm-ctrl" type="button" id="bgm-next" aria-label="다음 곡" title="다음 곡">▷▷</button>
+          <button class="bgm-ctrl" type="button" id="bgm-repeat" aria-pressed="false" aria-label="한 곡 반복" title="한 곡 반복">↻</button>
+          <button class="bgm-ctrl" type="button" id="bgm-mute" aria-pressed="false" aria-label="소리 끄기" title="소리 끄기">♪</button>
+        </div>
+        <p class="bgm-note" id="bgm-note" aria-live="polite"></p>
+      </div>
+
+      <div class="bgm-playlist">
+        <p class="bgm-list-title">playlist <span id="bgm-count"></span></p>
+        <ol class="bgm-list" id="bgm-list"></ol>
+        <form class="owner-only bgm-add" id="bgm-add">
+          <input class="edit-input" id="bgm-link" type="text" inputmode="url" autocomplete="off" placeholder="유튜브 링크 붙여넣기" aria-label="유튜브 링크">
+          <button class="mini-btn" type="submit">추가</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- 디데이: 노란 메모지 모양이에요. 시작한 날을 1일로 세요 -->
+    <section class="widget dday-window" aria-label="디데이">
+      <h2 class="widget-title">D-DAY</h2>
+      <div class="dday-body" id="dday"></div>
+    </section>
+
+    <!-- 클릭 미: 그림을 누르면 효과음이 나요 -->
+    <section class="widget clicker-window" aria-label="클릭 미">
+      <h2 class="widget-title">click me! <span class="bar-count" id="clicker-count" aria-live="polite"></span></h2>
+      <button class="clicker-stage" id="clicker-stage" type="button" aria-label="꾹 눌러 보세요">
+        <!-- 주인이 등록한 이미지가 여기 들어가요 (기본 그림은 없어요) -->
+        <span class="clicker-toy" id="clicker-toy">
+          <span class="clicker-empty" id="clicker-empty" hidden>이미지를 등록해 주세요</span>
+        </span>
+      </button>
+      <div class="clicker-sounds" id="clicker-sounds" role="group" aria-label="효과음 고르기"></div>
+      <div class="owner-only photo-tools">
+        <button class="mini-btn" type="button" id="clicker-photo-btn">이미지 등록</button>
+        <input type="file" id="clicker-photo-input" accept="image/*" hidden>
+      </div>
+      <p class="clicker-tip owner-only">배경이 투명한 PNG가 잘 어울려요. 고른 효과음은 손님에게 처음 들리는 소리가 돼요.</p>
+    </section>
+  </div>
+</div>
+
+<!-- ===================== 맨 아래: 흐르는 띠 + 작업 표시줄 ===================== -->
+<footer class="site-foot">
+  <!-- ✎ 흐르는 글씨: 두 줄이 똑같아야 끊기지 않고 이어져요 -->
+  <div class="foot-ticker" aria-hidden="true">
+    <div class="ticker-track">
+      <span>THANKS 4 VISITING ♡ COME BACK SOON ★ XOXO ♡ STAY Y2K ★</span>
+      <span>THANKS 4 VISITING ♡ COME BACK SOON ★ XOXO ♡ STAY Y2K ★</span>
+    </div>
+  </div>
+  <div class="taskbar">
+    <span class="start-btn" aria-hidden="true">start</span>
+    <span class="task-item">© <span data-site-name>Double B</span></span>
+    <span class="task-clock" id="task-clock" aria-hidden="true"></span>
+  </div>
+</footer>
+
+<!-- 사진 크게 보기 창 (평소엔 숨어 있어요) -->
+<dialog class="lightbox" id="lightbox" aria-label="사진 크게 보기">
+  <div class="lightbox-inner">
+    <div id="lightbox-body"></div>
+    <button class="btn lightbox-close" id="lightbox-close" type="button">닫기</button>
+  </div>
+</dialog>
+
+<!-- 주인에게만 잠깐 보이는 알림 쪽지 (저장했어요 같은 것) -->
+<p class="toast" id="toast" role="status" aria-live="polite" hidden></p>
+
+<!-- 주인 로그인 창 (평소엔 숨어 있어요) -->
+<dialog class="login" id="login" aria-labelledby="login-title">
+  <form class="login-inner" id="login-form">
+    <h2 class="sec-title" id="login-title">주인 로그인</h2>
+    <label class="field">
+      <span class="field-label">이메일</span>
+      <input class="edit-input" id="login-email" name="email" type="email" autocomplete="username" required>
+    </label>
+    <label class="field">
+      <span class="field-label">비밀번호</span>
+      <input class="edit-input" id="login-password" name="password" type="password" autocomplete="current-password" required>
+    </label>
+    <p class="login-msg" id="login-msg" aria-live="polite"></p>
+    <div class="form-actions">
+      <button class="mini-btn" id="login-cancel" type="button">닫기</button>
+      <button class="btn" type="submit">로그인</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 인터넷 저장소(Supabase) 도구 → 이름·주소·키 → 저장 담당 → 화면 담당 순서로 연결해요 -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="store.js"></script>
+<script src="script.js"></script>
+</body>
+</html>
