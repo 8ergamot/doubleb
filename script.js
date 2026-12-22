@@ -5597,6 +5597,47 @@ const CLICKER_SOUNDS = [
   { id: 'wax', name: '왁뿌볼' },
 ];
 
+// 누를 때 그림이 움직이는 모양 (아래쪽을 바닥 삼아 찌그러져요 · 원본 홈페이지와 같은 방식)
+const CLICKER_MOTION = {
+  // 슬라임: 말랑하게 푹 눌렸다가 출렁출렁
+  slime: {
+    duration: 760,
+    frames: [
+      { transform: 'scale(1, 1)' },
+      { transform: 'scale(1.2, 0.78)', offset: 0.18 },
+      { transform: 'scale(0.86, 1.16)', offset: 0.38 },
+      { transform: 'scale(1.1, 0.92)', offset: 0.56 },
+      { transform: 'scale(0.95, 1.05)', offset: 0.74 },
+      { transform: 'scale(1.02, 0.99)', offset: 0.88 },
+      { transform: 'scale(1, 1)' },
+    ],
+  },
+  // 버터슬라임: 꾸욱 천천히 눌렸다가 돌아와요
+  butter: {
+    duration: 820,
+    easing: 'ease-in-out',
+    frames: [
+      { transform: 'scale(1, 1)' },
+      { transform: 'scale(1.13, 0.86)', offset: 0.35 },
+      { transform: 'scale(1.06, 0.94)', offset: 0.6 },
+      { transform: 'scale(1, 1)' },
+    ],
+  },
+  // 왁뿌볼: 빠각! 빠각! 두 번 꾹꾹 눌리며 살짝 흔들려요
+  wax: {
+    duration: 480,
+    frames: [
+      { transform: 'scale(1, 1) rotate(0deg)' },
+      { transform: 'scale(1.07, 0.9) rotate(-2deg)', offset: 0.1 },
+      { transform: 'scale(1.02, 0.97) rotate(1deg)', offset: 0.24 },
+      { transform: 'scale(1.06, 0.91) rotate(2deg)', offset: 0.36 },
+      { transform: 'scale(1.01, 0.98) rotate(-1deg)', offset: 0.52 },
+      { transform: 'scale(1.02, 0.97) rotate(0.5deg)', offset: 0.7 },
+      { transform: 'scale(1, 1) rotate(0deg)' },
+    ],
+  },
+};
+
 // 효과음 만들기
 const Asmr = (() => {
   let ctx = null;
@@ -5743,6 +5784,15 @@ function updateClickCount() {
 
 function pressClicker(sound = clickerSound(), counted = true) {
   Asmr.play(sound.id);
+
+  // 고른 효과음에 맞춰 그림이 찌그러졌다 돌아와요 (움직임 줄이기 설정이면 생략)
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const toy = $('clicker-toy');
+    const motion = CLICKER_MOTION[sound.id] || CLICKER_MOTION.slime;
+    toy.getAnimations().forEach((a) => a.cancel());  // 연타하면 처음부터 다시
+    toy.animate(motion.frames, { duration: motion.duration, easing: motion.easing || 'ease-out' });
+  }
+
   if (counted) {
     clickCount += 1;
     localSet(CLICK_COUNT_KEY, clickCount);
@@ -5845,7 +5895,11 @@ function fitTickerSpeed() {
   TICKERS.forEach(({ selector, speed }) => {
     const track = document.querySelector(selector);
     const width = track?.querySelector('span')?.offsetWidth;
-    if (width) track.style.animationDuration = `${Math.max(8, width / speed)}s`;
+    if (!width) return;
+    track.style.animationDuration = `${Math.max(8, width / speed)}s`;
+    // 도트 글씨가 번지지 않게, 반 픽셀 없이 1px 씩 딱딱 움직여요
+    track.style.setProperty('--ticker-shift', `-${width}px`);
+    track.style.animationTimingFunction = `steps(${width})`;
   });
 }
 

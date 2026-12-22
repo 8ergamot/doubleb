@@ -19,6 +19,7 @@
   --font-small: Galmuri9, var(--font);      /* 작은 글씨 (날짜 등) */
   --font-big: Galmuri14, var(--font);       /* 조금 큰 제목 */
   --font-mono: GalmuriMono11, var(--font);  /* 주소창 · 번호 */
+  --font-mono-small: GalmuriMono9, var(--font-small);  /* 작은 숫자 (음악 시간 · 번호) */
 
   --ink: #4a2b4f;         /* 테두리 · 글자 (진한 자두색) */
   --ink-soft: #7d5a83;    /* 조금 연한 글자 */
@@ -530,7 +531,10 @@ body.editing .clicker-empty:not([hidden]) { display: inline; }
 
 
 /* ---------- 13. 바탕 · 글꼴 · 기본 글자 ---------- */
-html { -webkit-text-size-adjust: 100%; }
+html {
+  -webkit-text-size-adjust: 100%;
+  font-synthesis: none;  /* 굵은 글꼴이 없는 도트 글꼴을 억지로 굵게·기울게 만들지 않아요 (번짐 방지) */
+}
 
 body {
   margin: 0;
@@ -773,7 +777,6 @@ dialog {
   font-size: 12px;
   font-weight: 700;
   line-height: 1.6;
-  letter-spacing: 0.02em;
   text-shadow: 1px 0 0 var(--ink), -1px 0 0 var(--ink), 0 1px 0 var(--ink), 0 -1px 0 var(--ink);
   white-space: nowrap;
   overflow: hidden;
@@ -875,8 +878,9 @@ h3.sec-title,
 
 .ticker-track > span { padding-right: 3em; }
 
+/* --ticker-shift 는 script.js 가 정수 픽셀로 넣어요 (글자가 번지지 않게 1px 씩 움직여요) */
 @keyframes ticker {
-  to { transform: translateX(-50%); }
+  to { transform: translateX(var(--ticker-shift, -50%)); }
 }
 
 .counter {
@@ -886,7 +890,6 @@ h3.sec-title,
   color: var(--ink-soft);
   font-family: var(--font-small);
   font-size: 10px;
-  letter-spacing: 0.04em;
 }
 
 .counter b {
@@ -958,7 +961,6 @@ h3.sec-title,
   font-size: 48px;
   font-weight: 700;
   line-height: 1.15;
-  letter-spacing: -0.02em;
   filter:
     drop-shadow(2px 0 0 #fff) drop-shadow(-2px 0 0 #fff) drop-shadow(0 2px 0 #fff) drop-shadow(0 -2px 0 #fff)
     drop-shadow(2px 0 0 var(--ink)) drop-shadow(-2px 0 0 var(--ink)) drop-shadow(0 2px 0 var(--ink)) drop-shadow(0 -2px 0 var(--ink))
@@ -1266,7 +1268,7 @@ h3.sec-title,
 .hero-kicker {
   color: var(--ink);
   font-weight: 700;
-  letter-spacing: 0.2em;
+  letter-spacing: 2px;
   text-transform: uppercase;
 }
 
@@ -1517,7 +1519,7 @@ body.owner .toolbar:not(.owner-only) {
   margin-left: auto;
   border: 1px solid var(--ink);
   background: #fff;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
 }
 
@@ -1943,7 +1945,7 @@ body.owner .toolbar:not(.owner-only) {
 .bgm-times {
   margin-top: 4px;
   color: var(--ink-soft);
-  font-family: var(--font-mono);
+  font-family: var(--font-mono-small);
   font-size: 10px;
   text-align: right;
 }
@@ -1965,7 +1967,7 @@ body.owner .toolbar:not(.owner-only) {
   background: #fff;
   box-shadow: inset -2px -2px 0 #f3cfe2;
   color: var(--ink);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .bgm-ctrl:hover { background: var(--pink-pale); }
@@ -2016,7 +2018,7 @@ body.owner .toolbar:not(.owner-only) {
 .bgm-track.is-current .bgm-track-btn { background: var(--pink); color: #fff; text-shadow: 1px 1px 0 var(--ink); }
 .bgm-track.is-current .bgm-num { color: #fff; }
 
-.bgm-num { flex: none; color: var(--muted); font-family: var(--font-mono); font-size: 10px; }
+.bgm-num { flex: none; color: var(--muted); font-family: var(--font-mono-small); font-size: 10px; }
 .bgm-track-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bgm-empty { padding: 6px; color: var(--muted); }
 
@@ -2061,7 +2063,7 @@ body.editing .bgm-add { display: flex; gap: 6px; margin-top: 8px; }
   border: 0;
   background: none;
   color: var(--pink-hot);
-  letter-spacing: 0.3em;
+  letter-spacing: 4px;
   text-align: center;
   text-shadow: none;
 }
@@ -2127,8 +2129,14 @@ body.editing .bgm-add { display: flex; gap: 6px; margin-top: 8px; }
   box-shadow: inset 2px 2px 0 #fff;
 }
 
-.clicker-img { display: block; transition: scale 0.08s; }
-.clicker-stage:active .clicker-img { scale: 0.92; }
+.clicker-toy {
+  display: grid;
+  place-items: center;
+  transform-origin: 50% 100%;  /* 바닥에 붙은 채로 찌그러져요 (움직임은 script.js 의 CLICKER_MOTION) */
+  pointer-events: none;
+}
+
+.clicker-img { display: block; }
 
 .clicker-empty { color: var(--ink-soft); }
 .clicker-sounds { justify-content: center; margin-top: 12px; }
