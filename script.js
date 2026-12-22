@@ -122,6 +122,28 @@ function formatShort(value) {
   return formatDay(value).slice(5);
 }
 
+/* ---------- HTML 넣는 통로 (Trusted Types) ----------
+   화면에 HTML을 넣거나 스크립트 주소를 정하는 곳은 모두 이 통로(minihome)를 지나가요.
+   화면 보호 규칙(CSP)의 require-trusted-types-for 때문에, 이 통로를 거치지 않은 글자는
+   브라우저가 HTML로 넣어 주지 않아요. 그래서 혹시 어디선가 나쁜 글자가 새어 들어와도
+   화면 코드로 바뀌지 못해요. (이 기능이 없는 브라우저에서는 그냥 예전처럼 돌아가요)
+   · html: 거르개(RichText)를 거쳤거나, 우리가 직접 만든 HTML만 넣어요
+   · scriptURL: 아래 목록에 있는 주소만 스크립트로 불러올 수 있어요 (지금은 하나도 없어요.
+     나중에 캡차를 붙이면 그 주소를 더해요) */
+const TT = (() => {
+  const SCRIPTS = [];
+  const tt = window.trustedTypes;
+  if (!tt || !tt.createPolicy) return { html: (s) => String(s), scriptURL: (u) => String(u) };
+  const policy = tt.createPolicy('minihome', {
+    createHTML: (s) => s,
+    createScriptURL: (u) => {
+      if (SCRIPTS.includes(u)) return u;
+      throw new TypeError(`허락하지 않은 스크립트 주소예요: ${u}`);
+    },
+  });
+  return { html: (s) => policy.createHTML(String(s)), scriptURL: (u) => policy.createScriptURL(String(u)) };
+})();
+
 // 글자는 항상 textContent로 넣어요 (누가 이상한 코드를 써도 실행되지 않게)
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -477,7 +499,7 @@ const RichText = (() => {
       return box;
     }
     box.classList.add('rich');
-    const doc = new DOMParser().parseFromString(body, 'text/html');  // 화면 밖에서만 읽어서, 이 단계에선 아무것도 실행되지 않아요
+    const doc = new DOMParser().parseFromString(TT.html(body), 'text/html');  // 화면 밖에서만 읽어서, 이 단계에선 아무것도 실행되지 않아요
     enterIsSpace = mode === 'paste';
     try {
       copyChildren(doc.body, box, false);
@@ -497,16 +519,22 @@ const RichText = (() => {
    칸 높이는 안의 내용에 맞춰 저절로 늘었다 줄었다 해요. */
 const HtmlBlock = (() => {
   const frames = new Set();
+  const codes = new WeakMap();  // 칸 → 그 칸에 그릴 코드
 
-  // 칸 안에서 "내 높이는 몇 px이에요" 하고 알려 오면 칸 높이를 맞춰요
+  // 칸이 보내는 말
+  //   htmlBlockReady  "준비됐어요" → 그릴 코드를 보내 줘요
+  //   htmlBlockHeight "내 높이는 몇 px이에요" → 칸 높이를 맞춰요
   window.addEventListener('message', (event) => {
-    const height = event.data && event.data.htmlBlockHeight;
-    if (typeof height !== 'number' || !Number.isFinite(height)) return;
+    const data = event.data;
+    if (!data || typeof data !== 'object') return;
+    const height = data.htmlBlockHeight;
+    const ready = data.htmlBlockReady === true;
+    if (!ready && (typeof height !== 'number' || !Number.isFinite(height))) return;
     for (const frame of frames) {
       if (!frame.isConnected) { frames.delete(frame); continue; }
-      if (frame.contentWindow === event.source) {
-        frame.style.height = `${Math.min(Math.max(Math.ceil(height), 20), 40000)}px`;
-      }
+      if (frame.contentWindow !== event.source) continue;
+      if (ready) frame.contentWindow.postMessage({ htmlBlockCode: codes.get(frame) || '' }, '*');
+      else frame.style.height = `${Math.min(Math.max(Math.ceil(height), 20), 40000)}px`;
     }
   });
 
@@ -515,7 +543,8 @@ const HtmlBlock = (() => {
     + '<meta name="viewport" content="width=device-width, initial-scale=1">'
     + '<meta name="referrer" content="no-referrer">'
     + '<base target="_blank">'
-    + '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/galmuri.css">'
+    // 갈무리 글꼴: 홈피와 같은 파일 (vendor/galmuri)
+    + `<link rel="stylesheet" href="${new URL('vendor/galmuri/galmuri.css', location.href).href}">`
     + '<style>html,body{margin:0;background:transparent}'
     + 'body{display:flow-root;font-family:Galmuri11,sans-serif;font-size:12px;line-height:1.8;color:#4a2b4f;word-break:break-word}'
     + 'img{max-width:100%}</style></head><body>';
@@ -525,6 +554,8 @@ const HtmlBlock = (() => {
     + 'if(window.ResizeObserver)new ResizeObserver(send).observe(document.body);'
     + 'addEventListener("load",send);setTimeout(send,300);send();})();<\/script></body></html>';
 
+  // 칸은 따로 있는 문서(html-block.html)를 열고, 준비됐다고 하면 코드를 보내 줘서 그리게 해요.
+  // (srcdoc으로 바로 넣으면 홈피의 화면 보호 규칙(CSP)을 물려받아서 블록 안의 스크립트·꾸밈이 막혀요)
   function render(code) {
     const frame = document.createElement('iframe');
     frame.className = 'html-block';
@@ -532,7 +563,8 @@ const HtmlBlock = (() => {
     // 스크립트는 돌지만 홈피와는 다른 곳으로 취급돼요 (allow-same-origin 없음)
     frame.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
     frame.referrerPolicy = 'no-referrer';
-    frame.srcdoc = HEAD + String(code ?? '') + TAIL;
+    codes.set(frame, HEAD + String(code ?? '') + TAIL);
+    frame.src = 'html-block.html';
     frames.add(frame);
     return frame;
   }
@@ -730,7 +762,7 @@ function bodyEditor(existing, placeholder = '내용을 적어요') {
       sel.addRange(lastRange);
     }
     document.execCommand('styleWithCSS', false, css);
-    document.execCommand(command, false, value);
+    document.execCommand(command, false, command === 'insertHTML' ? TT.html(value) : value);
     fixSizes();
     markEmpty();
     updateStates();
@@ -746,7 +778,7 @@ function bodyEditor(existing, placeholder = '내용을 적어요') {
     rich.focus();
     const range = stayed || lastRange;
     const tpl = document.createElement('template');
-    tpl.innerHTML = html;
+    tpl.innerHTML = TT.html(html);
     const nodes = [...tpl.content.childNodes];
     if (range && !range.collapsed && !keepSelection) range.deleteContents();
 
@@ -1202,7 +1234,7 @@ function bodyEditor(existing, placeholder = '내용을 적어요') {
       const code = area.value;
       const lost = /<style|<script|<link|<svg|url\s*\(|\sclass\s*=/i.test(code);
       if (lost && !window.confirm('보이는 대로 꾸미기로 바꾸면 <style>, 배경 그림, 스크립트 같은 코드는 빠져요.\n그래도 바꿀까요?')) return;
-      rich.innerHTML = RichText.render(code, '', 'paste').innerHTML;
+      rich.innerHTML = TT.html(RichText.render(code, '', 'paste').innerHTML);
       prepareRich();
     }
     format = next;
@@ -1225,7 +1257,7 @@ function bodyEditor(existing, placeholder = '내용을 적어요') {
 
   if (format === 'html') area.value = String(existing?.body ?? '');
   else {
-    rich.innerHTML = editorHTMLFrom(existing);
+    rich.innerHTML = TT.html(editorHTMLFrom(existing));
     prepareRich();
   }
   setFormat(format, true);
@@ -1507,7 +1539,20 @@ function setEditing(on) {
   renderAll();
 }
 
+// 다른 사이트가 우리 홈피를 자기 페이지 안(iframe)에 넣어 놓고, 투명하게 덮어서 주인이
+// 모르는 사이에 삭제 버튼 같은 걸 누르게 하는 수법(클릭재킹)이 있어요.
+// 그래서 다른 페이지 안에 들어 있을 때는 주인 모드를 아예 켜지 않아요.
+const FRAMED = (() => {
+  try { return window.top !== window.self; } catch { return true; }
+})();
+
 $('edit-toggle').addEventListener('click', async () => {
+  if (FRAMED) {
+    let host = location.host;
+    try { if (SITE_URL) host = new URL(SITE_URL).host; } catch { /* 주소가 이상하면 지금 주소 */ }
+    showNotice(`다른 사이트 안에서는 주인 로그인을 할 수 없어요. 주소창에 ${host} 를 직접 열어 주세요.`);
+    return;
+  }
   if (loadFailed) {
     showNotice('인터넷 저장소에 연결되지 않아서 지금은 고칠 수 없어요. 새로고침해 주세요.');
     return;
@@ -4678,7 +4723,6 @@ async function countVisit() {
    플레이리스트는 끝까지 가면 처음부터 다시 돌아요. */
 
 let bgmNoteTimer = null;
-let ytApi = null;          // 유튜브 플레이어 도구 불러오기
 let ytPlayer = null;       // 유튜브 플레이어
 let ytReady = false;
 let ytFirstVideo = null;   // 플레이어를 만들 때 넣은 영상
@@ -4742,27 +4786,131 @@ async function youtubeInfo(id) {
   }
 }
 
-function loadYouTubeApi() {
-  if (ytApi) return ytApi;
-  ytApi = new Promise((resolve, reject) => {
-    if (window.YT?.Player) {
-      resolve();
-      return;
+/* --- 유튜브 플레이어 (유튜브 스크립트 없이) ---
+   유튜브가 주는 스크립트를 홈피 화면에 불러오지 않고,
+   유튜브 퍼가기 칸(iframe)과 메시지로만 이야기해요.
+   그래서 유튜브 코드는 유튜브 칸 안에서만 돌고, 주인 로그인 정보가 있는 홈피 화면에는 못 들어와요.
+   YT.Player 중에서 이 홈피가 쓰는 것만 똑같은 모양으로 만들었어요. */
+const YTLite = (() => {
+  const ORIGIN = 'https://www.youtube.com';
+  const PlayerState = { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
+  let nextId = 1;
+
+  class Player {
+    // holderId 자리의 상자를 유튜브 칸으로 바꿔 끼워요 (YT.Player 와 같아요)
+    constructor(holderId, { videoId, playerVars = {}, events = {} }) {
+      this.id = nextId;
+      nextId += 1;
+      this.events = events;
+      this.ready = false;
+      this.heard = false;
+      this.info = { currentTime: 0, duration: 0, playerState: PlayerState.UNSTARTED };
+      const vars = {};
+      for (const [k, v] of Object.entries(playerVars)) vars[k] = String(v);
+      const params = new URLSearchParams({ ...vars, enablejsapi: '1', origin: location.origin, widgetid: String(this.id) });
+      const frame = document.createElement('iframe');
+      frame.src = `${ORIGIN}/embed/${encodeURIComponent(videoId)}?${params}`;
+      frame.allow = 'autoplay; encrypted-media; picture-in-picture';
+      frame.referrerPolicy = 'strict-origin-when-cross-origin';
+      frame.title = 'YouTube video player';
+      document.getElementById(holderId).replaceWith(frame);
+      frame.id = holderId;
+      this.frame = frame;
+      this.onMessage = (event) => this.receive(event);
+      window.addEventListener('message', this.onMessage);
+      frame.addEventListener('load', () => this.handshake());
     }
-    const before = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = () => {
-      before?.();
-      resolve();
-    };
-    const script = document.createElement('script');
-    script.src = 'https://www.youtube.com/iframe_api';
-    script.onerror = () => {
-      ytApi = null;
-      reject(new Error('youtube'));
-    };
-    document.head.append(script);
-  });
-  return ytApi;
+
+    post(message) {
+      this.frame.contentWindow?.postMessage(JSON.stringify({ ...message, id: this.id, channel: 'widget' }), ORIGIN);
+    }
+
+    // "듣고 있어요" 하고 알려 줘야 유튜브 칸이 소식을 보내 줘요 (답이 올 때까지 몇 번 더)
+    handshake() {
+      this.heard = false;
+      let tries = 0;
+      const ping = () => {
+        if (this.heard || tries >= 40 || !this.frame.isConnected) return;
+        tries += 1;
+        this.post({ event: 'listening' });
+        for (const name of ['onReady', 'onStateChange', 'onError']) {
+          this.post({ event: 'command', func: 'addEventListener', args: [name] });
+        }
+        setTimeout(ping, 250);
+      };
+      ping();
+    }
+
+    receive(event) {
+      if (event.origin !== ORIGIN || event.source !== this.frame.contentWindow) return;
+      let data;
+      try {
+        data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+      } catch {
+        return;
+      }
+      if (!data || typeof data !== 'object') return;
+      if (data.event === 'readyToListen') {
+        this.post({ event: 'listening' });
+        return;
+      }
+      this.heard = true;
+      const info = data.info;
+      if ((data.event === 'initialDelivery' || data.event === 'infoDelivery') && info && typeof info === 'object') {
+        for (const key of ['currentTime', 'duration', 'playerState', 'muted', 'volume']) {
+          if (key in info) this.info[key] = info[key];
+        }
+      } else if (data.event === 'onReady') {
+        if (this.ready) return;
+        this.ready = true;
+        this.events.onReady?.({ target: this });
+      } else if (data.event === 'onStateChange' && typeof info === 'number') {
+        this.info.playerState = info;
+        this.events.onStateChange?.({ data: info, target: this });
+      } else if (data.event === 'onError') {
+        this.events.onError?.({ data: info, target: this });
+      }
+    }
+
+    command(func, args = []) {
+      this.post({ event: 'command', func, args });
+    }
+
+    playVideo() { this.command('playVideo'); }
+    pauseVideo() { this.command('pauseVideo'); }
+    mute() { this.command('mute'); }
+    unMute() { this.command('unMute'); }
+    setVolume(v) { this.command('setVolume', [v]); }
+    seekTo(seconds, allowSeekAhead = true) {
+      this.info.currentTime = seconds;
+      this.command('seekTo', [seconds, allowSeekAhead]);
+    }
+    loadVideoById(videoId) {
+      this.info.currentTime = 0;
+      this.info.duration = 0;
+      this.command('loadVideoById', [{ videoId: String(videoId) }]);
+    }
+    cueVideoById(videoId) {
+      this.info.currentTime = 0;
+      this.info.duration = 0;
+      this.command('cueVideoById', [{ videoId: String(videoId) }]);
+    }
+    getCurrentTime() { return Number(this.info.currentTime) || 0; }
+    getDuration() { return Number(this.info.duration) || 0; }
+    getPlayerState() { return this.info.playerState; }
+    getIframe() { return this.frame; }
+    destroy() {
+      window.removeEventListener('message', this.onMessage);
+      this.frame.remove();
+    }
+  }
+
+  return { Player, PlayerState };
+})();
+
+// 예전에는 유튜브 스크립트를 불러왔는데, 이제는 필요 없어요 (YTLite 가 대신해요)
+function loadYouTubeApi() {
+  return Promise.resolve();
 }
 
 function currentTrack() {
@@ -4783,7 +4931,7 @@ async function setupPlayer() {
   if (ytPlayer || !$('bgm-player')) return;
 
   ytFirstVideo = track.videoId;
-  ytPlayer = new YT.Player('bgm-player', {
+  ytPlayer = new YTLite.Player('bgm-player', {
     videoId: track.videoId,
     playerVars: { playsinline: 1, rel: 0, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, origin: location.origin },
     events: {
@@ -4830,7 +4978,7 @@ function revealPlayer(on) {
 }
 
 function onBgmState(event) {
-  const S = YT.PlayerState;
+  const S = YTLite.PlayerState;
   if (event.data === S.PLAYING) {
     bgmPlaying = true;
     bgmWantPlay = false;
@@ -5059,7 +5207,7 @@ $('bgm-play').addEventListener('click', () => {
   ytPlayer.playVideo();
   // 휴대폰(특히 아이폰)에서 막히는 경우가 있어서, 그때만 플레이어를 꺼내 직접 누르게 해요
   setTimeout(() => {
-    if (!bgmPlaying && ytReady && ytPlayer.getPlayerState() !== YT.PlayerState.BUFFERING) {
+    if (!bgmPlaying && ytReady && ytPlayer.getPlayerState() !== YTLite.PlayerState.BUFFERING) {
       revealPlayer(true);
       showBgmNote('재생이 막혔어요. 위에 나타난 작은 화면을 한 번 눌러 주세요', 8000);
     }
@@ -6009,7 +6157,7 @@ async function init() {
 
   // 전에 로그인해 둔 주인이면 처음부터 글쓰기 버튼을 보여 줘요
   // (손님은 로그인 기록이 없어서 인터넷에 묻지 않고 바로 넘어가요)
-  if (!loadFailed) {
+  if (!loadFailed && !FRAMED) {
     try {
       owner = await Store.isOwner();
     } catch {

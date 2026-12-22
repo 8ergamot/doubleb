@@ -4,6 +4,31 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
 
+  <!-- 화면 보호 규칙(CSP): 이 페이지가 불러와도 되는 곳을 정해 둬요.
+       혹시 글 속에 나쁜 코드가 숨어 들어와도, 여기 없는 곳의 스크립트는 돌지 않고
+       정해 둔 곳 말고는 몰래 데이터를 보낼 수 없어요.
+       · script-src 의 sha256-… 는 아래 인트로 <script> 한 덩어리의 지문이에요.
+         그 스크립트를 고치면 지문도 새로 계산해서 바꿔야 해요 (안 바꾸면 그 스크립트만 안 돌아요).
+       · connect-src 의 jbqyqkreultjvmdmivhk 는 Supabase 프로젝트 주소예요. 프로젝트를 바꾸면 여기도 바꿔요.
+       · 새 사이트(퍼오기 영상 등)를 쓰려면 여기 주소를 더해야 해요.
+       · 바깥 스크립트는 하나도 없어요. Supabase 도구 · 글꼴은 vendor 폴더에, 유튜브는 칸 안에서만 돌아요.
+       · require-trusted-types-for: 화면에 HTML을 넣는 건 script.js 의 TT 통로(minihome)로만 돼요.
+       · upgrade-insecure-requests(http → https 자동 전환)는 https 자물쇠가 생긴 뒤에 더해요.
+         지금 넣으면 http로 열린 홈피가 그림·글꼴을 https로 찾다가 못 불러와요. -->
+  <meta http-equiv="Content-Security-Policy" content="
+    default-src 'self';
+    script-src 'self' 'sha256-XYK58jK7gg3ADCd843KcdIcrtB5kVQ8b9xCBq4fnM04=';
+    style-src 'self' 'unsafe-inline';
+    font-src 'self';
+    img-src 'self' data: blob: https:;
+    connect-src 'self' https://jbqyqkreultjvmdmivhk.supabase.co wss://jbqyqkreultjvmdmivhk.supabase.co https://www.youtube.com;
+    frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://open.spotify.com;
+    object-src 'none';
+    base-uri 'self';
+    form-action 'self';
+    require-trusted-types-for 'script';
+    trusted-types minihome">
+
   <!-- 브라우저 탭 제목: config.js 의 SITE_NAME 으로 자동으로 바뀌어요 -->
   <title>Double B</title>
 
@@ -27,8 +52,9 @@
   <meta property="og:image:height" content="600">
   <meta name="twitter:card" content="summary">
 
-  <!-- 도트 글꼴 "갈무리"를 인터넷에서 불러와요 -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/galmuri.css">
+  <!-- 도트 글꼴 "갈무리" (2.40.3)
+       바깥 CDN 대신 우리 저장소(vendor/galmuri)에 넣어 둔 파일을 써요. 글꼴 사용 허가: vendor/galmuri/OFL.txt -->
+  <link rel="stylesheet" href="vendor/galmuri/galmuri.css">
 
   <!-- 모양 담당 파일 (핑크 Y2K · 윈도우98 디자인) -->
   <link rel="stylesheet" href="style.css">
@@ -440,8 +466,10 @@
   </form>
 </dialog>
 
-<!-- 인터넷 저장소(Supabase) 도구 → 이름·주소·키 → 저장 담당 → 화면 담당 순서로 연결해요 -->
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<!-- 인터넷 저장소(Supabase) 도구 → 이름·주소·키 → 저장 담당 → 화면 담당 순서로 연결해요
+     Supabase 도구(2.120.1)는 주인 로그인 정보를 다루니까, 바깥 CDN 대신 우리 저장소(vendor/supabase)에
+     넣어 둔 파일을 써요. npm 원본과 똑같은지(지문) 확인한 파일이에요. 사용 허가: vendor/supabase/LICENSE -->
+<script src="vendor/supabase/supabase-2.120.1.js"></script>
 <script src="config.js"></script>
 <script src="store.js"></script>
 <script src="script.js"></script>

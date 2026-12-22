@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="robots" content="noindex">
+<title>HTML 블록</title>
+</head>
+<body>
+<!--
+  게시판 "HTML 블록"을 그리는 빈 칸이에요. (script.js 의 HtmlBlock 이 씀)
+  홈피가 이 문서를 sandbox 칸(allow-same-origin 없음)으로 열어서,
+  안에서 무슨 코드가 돌아도 홈피 화면이나 주인 로그인 정보에는 손댈 수 없어요.
+  홈피가 보내 준 코드를 받아서 이 칸 안에 그대로 그려요.
+-->
+<script>
+  (function () {
+    var drawn = false;
+    addEventListener('message', function (event) {
+      if (drawn || event.source !== parent) return;
+      var data = event.data;
+      if (!data || typeof data.htmlBlockCode !== 'string') return;
+      drawn = true;
+      document.open();
+      document.write(data.htmlBlockCode);
+      document.close();
+    });
+    parent.postMessage({ htmlBlockReady: true }, '*');
+  })();
+</script>
+</body>
+</html>
