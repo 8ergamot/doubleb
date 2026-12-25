@@ -1,0 +1,18 @@
+# Cloudflare 응답 헤더 (build-site.sh 가 dist/ 에 같이 담아요)
+# 페이지 안의 CSP(<meta>)에 더해서, 브라우저가 페이지를 읽기 전에 적용되는 진짜 헤더예요.
+# · frame-ancestors 'self': 다른 사이트가 홈피를 자기 페이지 안에 못 넣어요.
+#   ('none' 이면 홈피 안의 HTML 블록 칸(html-block.html)까지 막혀서 'self' 예요)
+# · HSTS 는 여기서만 켜요 (Cloudflare 대시보드의 HSTS 설정은 켜지 않아요 — 두 번 붙지 않게)
+# · Referrer-Policy 를 no-referrer 로 바꾸면 유튜브가 재생을 거절해요
+/*
+  Strict-Transport-Security: max-age=15552000
+  Content-Security-Policy: frame-ancestors 'self'; object-src 'none'; base-uri 'self'
+  X-Frame-Options: SAMEORIGIN
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin-allow-popups
+
+# HTML 블록 칸은 홈피와 분리돼 있어서, 이 허락이 있어야 갈무리 글꼴을 가져다 쓸 수 있어요
+/vendor/galmuri/*
+  Access-Control-Allow-Origin: *

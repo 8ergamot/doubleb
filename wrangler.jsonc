@@ -1,0 +1,15 @@
+{
+  // Cloudflare 가 홈피를 올릴 때 읽는 설정이에요. (비밀 값은 적지 않아요)
+  //   Cloudflare 화면 설정: Build command = sh build-site.sh , Deploy command = npx wrangler deploy
+  // name 은 Cloudflare 에서 만든 프로젝트 이름과 꼭 같아야 해요.
+  "name": "doubleb",
+  "compatibility_date": "2026-12-01",
+
+  // build-site.sh 가 모아 둔 dist/ 안의 파일만 인터넷에 올라가요
+  "assets": { "directory": "./dist" },
+
+  // 진짜 주소로 옮기기 전에 시험해 볼 임시 주소(doubleb.○○.workers.dev). 다 옮기면 false 로 꺼요
+  // (그때 여기에 "routes": [{ "pattern": "b-side.today", "custom_domain": true }] 를 더해요)
+  "workers_dev": true,
+  "preview_urls": false
+}

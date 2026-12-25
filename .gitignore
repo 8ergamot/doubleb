@@ -1,2 +1,5 @@
 # 내 컴퓨터에서만 쓰는 미리보기 도구 (인터넷에 올리지 않아요)
 .claude/
+
+# Cloudflare 빌드 결과 (build-site.sh 가 만들어요)
+dist/
