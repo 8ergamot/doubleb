@@ -8,8 +8,10 @@
   // build-site.sh 가 모아 둔 dist/ 안의 파일만 인터넷에 올라가요
   "assets": { "directory": "./dist" },
 
-  // 진짜 주소로 옮기기 전에 시험해 볼 임시 주소(doubleb.○○.workers.dev). 다 옮기면 false 로 꺼요
-  // (그때 여기에 "routes": [{ "pattern": "b-side.today", "custom_domain": true }] 를 더해요)
+  // 홈피의 진짜 주소예요. www 는 여기 넣지 않아요 (Cloudflare 규칙이 이 주소로 넘겨 줘요)
+  "routes": [{ "pattern": "b-side.today", "custom_domain": true }],
+
+  // 임시 주소(doubleb.○○.workers.dev)도 아직 켜 둬요. 필요 없어지면 false 로 꺼요
   "workers_dev": true,
   "preview_urls": false
 }
