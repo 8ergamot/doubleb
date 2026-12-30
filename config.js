@@ -23,4 +23,4 @@ const SUPABASE_KEY = 'sb_publishable_L1cPoyxUrRLBdcGqieJvOQ_GEe4RO73';
    사이트 키는 원래 공개되는 값이라 여기 적어도 괜찮아요.
    ⚠ 같이 받은 "비밀 키"는 절대 여기에 적지 마세요 (Supabase 금고에만 넣어요. supabase/captcha.sql 참고)
    비워 두면('') 확인 없이 예전처럼 저장해요. */
-const TURNSTILE_SITEKEY = '';
+const TURNSTILE_SITEKEY = '0x4AAAAAAHJJnEpqWTI3CYwH';
