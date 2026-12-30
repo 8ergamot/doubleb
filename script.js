@@ -2152,7 +2152,8 @@ async function renderGallery() {
     if (!editing) {
       // 누르면 사진 하나 보기 페이지로 (진짜 링크라 새 탭으로도 열려요)
       const card = routeLink(`${ADDRESS.photos}/${photoKey(photo.id)}`, 'photo-card');
-      const cap = el('span', 'photo-cap', caption);
+      const cap = el('span', 'photo-cap');
+      cap.append(el('span', '', caption));  // 글자만 따로 감싸야 줄 맞추기(snapLines)가 돼요
       const n = commentCount(`photo:${photo.id}`);
       if (n) cap.append(el('span', newCommentsOn(`photo:${photo.id}`) ? 'comment-cnt is-new' : 'comment-cnt', ` [${n}]`));
       if (isFresh(photo.createdAt)) cap.append(freshBadge());
@@ -6175,5 +6176,124 @@ async function init() {
   reloadComments();
   setupPlayer();  // 곡이 있으면 유튜브 화면을 미리 준비해 둬요 (누르면 바로 나오게)
 }
+
+/* ---------- 글자 줄 맞추기 (longlivethechampion 홈피와 같은 방식) ----------
+   도트 글꼴은 화면 점에 딱 맞아야 또렷해요. 그런데 두 가지 때문에 반 칸(0.5px) 자리에 놓이면 번져 보여요.
+     1) 가운데 정렬: 줄이 통째로 반 칸 어긋나요
+     2) 이모지: 폭이 16.48px 처럼 딱 떨어지지 않아서, 그 뒤 글자가 모두 어긋나요
+   그런 자리를 찾아 바로 왼쪽 칸으로 살짝 옮겨요 (글 내용은 그대로예요). */
+// 손대지 않는 곳: 글 쓰는 칸 · 흘러가는 글씨 · 코드 · 비스듬히 기울인 칸
+const SNAP_SKIP = '[contenteditable], .wysiwyg, textarea, select, svg, pre, marquee, .ticker-track, .dday-window, .recent-photos .thumb, script, style';
+// 한글·영문·숫자가 아닌 글자 (이모지·특수기호). 다른 글꼴로 그려져서 폭이 딱 떨어지지 않을 수 있어요
+const SNAP_ODD = /[^\x00-\x7Fㄱ-ㆎ가-힣]/;
+// 이모지 하나가 여러 글자로 되어 있어도 중간에서 자르지 않게, 눈에 보이는 글자 단위로 나눠요
+const snapSplit = window.Intl?.Segmenter
+  ? ((splitter) => (text) => Array.from(splitter.segment(text), (s) => s.segment))(new Intl.Segmenter('ko', { granularity: 'grapheme' }))
+  : (text) => Array.from(text);
+
+const onlyText = (box) => [...box.childNodes].every((node) => node.nodeType === 3 || node.classList?.contains('px-line'));
+
+function snapLines(box) {
+  const text = box.textContent;
+  // 전에 옮겨 둔 조각은 풀고 처음부터 다시 재요
+  if (box.childNodes.length !== 1 || box.firstChild.nodeType !== 3) box.textContent = text;
+  const node = box.firstChild;
+  if (!node) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  // 늘 왼쪽으로만 옮겨요 (오른쪽으로 옮기면 칸을 살짝 넘쳐서 가로 스크롤바가 생겨요)
+  const shiftOf = (left) => {
+    const shift = Math.floor(left * dpr + 0.03) / dpr - left;
+    return Math.abs(shift) < 0.02 ? 0 : shift;
+  };
+  const range = document.createRange();
+  range.selectNodeContents(box);
+  const rects = [...range.getClientRects()].filter((r) => r.width);
+  if (!rects.length) return;  // 안 보이는 칸
+  const odd = SNAP_ODD.test(text);
+  if (!odd && !rects.some((r) => shiftOf(r.left))) return;  // 이미 딱 맞는 칸
+
+  const parts = [];
+  if (!odd && rects.length === 1) {
+    parts.push({ start: 0, shift: shiftOf(rects[0].left) });
+  } else {
+    // 줄이 바뀌는 곳과 이모지 바로 뒤에서 자리를 다시 재요
+    let at = 0;
+    let afterOdd = false;
+    for (const letter of snapSplit(text)) {
+      range.setStart(node, at);
+      range.setEnd(node, at + letter.length);
+      const r = [...range.getClientRects()].find((rect) => rect.width);
+      const part = parts.at(-1);
+      if (!part) {
+        parts.push({ start: at, top: r?.top, shift: r ? shiftOf(r.left) : 0 });
+      } else if (r) {
+        const newLine = part.top === undefined || Math.abs(r.top - part.top) > r.height / 2;
+        const shift = shiftOf(r.left);
+        if (newLine || (afterOdd && Math.abs(shift - part.shift) > 0.02)) parts.push({ start: at, top: r.top, shift });
+      }
+      if (r) afterOdd = SNAP_ODD.test(letter);
+      at += letter.length;
+    }
+  }
+  if (!parts.some((part) => part.shift)) return;
+  // flex·grid 칸은 조각마다 따로 놓여서 모양이 흐트러져요. 통째로 옮길 수 있을 때만 옮겨요
+  if (parts.length > 1 && /flex|grid/.test(getComputedStyle(box).display)) return;
+
+  box.replaceChildren(...parts.map((part, i) => {
+    const piece = text.slice(part.start, parts[i + 1]?.start);
+    if (!part.shift) return document.createTextNode(piece);
+    const span = el('span', 'px-line', piece);
+    span.style.left = `${part.shift}px`;
+    return span;
+  }));
+}
+
+// root 안에서 글자만 든 칸을 모두 찾아 맞춰요 (꾸미기 모드에서는 쉬어요)
+function snapInside(root) {
+  if (editing || !root.isConnected) return;
+  const boxes = new Set();
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (!node.data.trim()) continue;
+    const parent = node.parentElement;
+    const box = parent.classList.contains('px-line') ? parent.parentElement : parent;
+    if (!boxes.has(box) && onlyText(box) && !box.closest(SNAP_SKIP) && box.getClientRects().length) boxes.add(box);
+  }
+  boxes.forEach(snapLines);
+}
+
+// 글이 바뀌면 그 자리만, 칸이 나타나거나 폭이 바뀌면 그 칸 전체를 다시 맞춰요
+const snapMutations = new MutationObserver((records) => {
+  const roots = new Set();
+  records.forEach((r) => roots.add(r.type === 'characterData' ? r.target.parentElement : r.target));
+  roots.forEach((root) => {
+    if (!root || root === document.body || [...roots].some((other) => other !== root && other?.contains(root))) return;
+    snapInside(root);
+  });
+  snapMutations.takeRecords();  // 방금 우리가 옮긴 것은 다시 세지 않아요
+});
+
+function snapAll() {
+  snapInside(document.body);
+  snapMutations.takeRecords();
+}
+
+if (window.ResizeObserver) {
+  const snapSizes = new ResizeObserver((entries) => {
+    entries.forEach((entry) => snapInside(entry.target));
+    snapMutations.takeRecords();
+  });
+  document.querySelectorAll('.page, .side, .side-banners, .side-stack, .intro, dialog').forEach((box) => snapSizes.observe(box));
+}
+snapMutations.observe(document.body, { childList: true, characterData: true, subtree: true });
+
+let snapTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(snapTimer);
+  snapTimer = setTimeout(snapAll, 200);
+});
+document.fonts?.addEventListener('loadingdone', snapAll);
 
 init();

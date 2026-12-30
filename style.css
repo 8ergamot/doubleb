@@ -588,6 +588,9 @@ a:hover { color: var(--ink); }
 
 .free-text { line-height: 1.9; }
 
+/* 반 칸 어긋난 글자를 딱 맞는 자리로 옮긴 조각 (script.js 의 snapLines) */
+.px-line { position: relative; }
+
 /* 입력 칸: 옴폭 들어간 윈도우 칸 */
 input:not([type]),
 input[type="text"],
