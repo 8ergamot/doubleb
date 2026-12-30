@@ -59,7 +59,9 @@
   <!-- 모양 담당 파일 (핑크 Y2K · 윈도우98 디자인) -->
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<!-- mo-wait: 창이 톡톡 열리는 시작 움직임을 준비하는 아주 잠깐 동안 창들을 숨겨 둬요
+     (script.js 의 "17-3. 움직임"이 떼요. script.js 가 못 돌아도 6초 뒤에는 저절로 보여요) -->
+<body class="mo-wait">
 
 <!--
   이 파일은 홈페이지의 "뼈대"예요. 모양(글꼴·색·창 모양)은 style.css 가 맡아요.
@@ -371,7 +373,7 @@
 
     <!-- 미니 BGM: 유튜브 링크로 만드는 플레이리스트 -->
     <section class="widget bgm-window" aria-label="배경음악">
-      <h2 class="widget-title">now playing</h2>
+      <h2 class="widget-title">now playing <span class="bgm-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span></h2>
       <!-- 지금 곡: 작은 표지 + 제목·가수 -->
       <div class="bgm-now">
         <div class="bgm-cover" id="bgm-cover"><span class="bgm-cover-empty">♪</span></div>

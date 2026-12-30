@@ -1406,6 +1406,7 @@ function showAddress() {
 }
 
 function showPage(name) {
+  const from = currentPage;
   currentPage = name;
   tabs.forEach((tab) => {
     tab.setAttribute('aria-current', tab.dataset.page === (TAB_OF[name] || name) ? 'true' : 'false');
@@ -1416,6 +1417,7 @@ function showPage(name) {
   contentPanel.scrollTop = 0;
   syncAddress();
   noteSeen();
+  if (name !== from) enterPage(name);  // 새 페이지 창이 또각또각 열려요 (17-3)
 }
 
 // 주소(#board/abc)를 읽어서 어느 페이지의 무엇을 볼지 정해요. 페이지 이름을 돌려줘요 (모르는 주소면 null)
@@ -3079,14 +3081,28 @@ async function openIntro() {
   $('intro-text').hidden = !text.trim();
   introOpen = true;
   intro.hidden = false;
+  intro.classList.remove('is-leaving');
   intro.classList.add('is-ready');
   intro.focus({ preventScroll: true });
+  if (!moStill()) openWindow(intro.querySelector('.intro-inner'));
 }
 
+// 인트로를 닫으면 welcome.exe 창이 제목 막대로 접히고, 그 뒤에서 홈의 창들이 톡톡 열려요
 function closeIntro() {
   introOpen = false;
-  intro.hidden = true;
-  intro.classList.remove('is-ready');
+  const done = () => {
+    intro.hidden = true;
+    intro.classList.remove('is-ready', 'is-leaving');
+  };
+  if (moStill() || !intro.classList.contains('is-ready')) {
+    done();
+    startOpening();
+    return;
+  }
+  intro.classList.add('is-leaving');
+  const wait = foldWindow(intro.querySelector('.intro-inner'));
+  setTimeout(() => { if (!introOpen) done(); }, wait);
+  startOpening(wait);
 }
 
 function enterHome() {
@@ -3094,7 +3110,8 @@ function enterHome() {
   closeIntro();
   showPage('home');  // 주소가 …/#home 이 돼요
   // 옛날 홈피처럼 들어가는 순간 BGM 시작! (손님이 직접 누른 순간이라 브라우저가 소리를 허락해 줘요)
-  if (state.bgm.tracks.length && !bgmPlaying) $('bgm-play').click();
+  // (내용이 다 오기도 전에 누르면 아직 곡 목록이 없어요)
+  if (state.bgm?.tracks?.length && !bgmPlaying) $('bgm-play').click();
 }
 
 intro.addEventListener('click', enterHome);
@@ -5334,6 +5351,7 @@ async function countVisit() {
     if (isNew) localStorage.setItem('minihome:lastVisit', today);
     $('today-count').textContent = visits.today;
     $('total-count').textContent = visits.total;
+    if (moState === 'done') rollCounter();
   } catch {
     // 숫자를 못 불러와도 홈페이지는 그대로 보여요
   }
@@ -5690,6 +5708,7 @@ function updatePlayButton() {
   const b = $('bgm-play');
   b.textContent = bgmPlaying ? '❚❚' : '▶';
   b.setAttribute('aria-label', bgmPlaying ? '멈춤' : '재생');
+  b.closest('.bgm-window').classList.toggle('is-playing', bgmPlaying);  // 음악 막대가 춤춰요
 }
 
 // 재생 막대와 시간
@@ -6735,6 +6754,7 @@ function sameShape(value, fallback) {
 
 async function init() {
   showAddress();
+  setTimeout(() => { if (!introOpen) showWindows(); }, 4000);  // 저장소가 아주 느리면 4초까지만 숨겨 둬요
   // 인터넷 저장소에서 내용을 불러와요
   try {
     await Store.init();
@@ -6794,6 +6814,8 @@ async function init() {
   renderAll();
   noteSeen();
   scrollToDiaryFocus();
+  moReady = true;
+  startOpening();  // 창들이 하나씩 톡톡 열려요 (인트로가 떠 있으면 닫을 때)
   countVisit();
   reloadGuestbook();
   reloadCapsules();
@@ -6803,13 +6825,308 @@ async function init() {
   setupPlayer();  // 곡이 있으면 유튜브 화면을 미리 준비해 둬요 (누르면 바로 나오게)
 }
 
+/* ---------- 17-3. 움직임 (도트 느낌) ----------
+   · 시작: 제목 글자가 통통 튀어나오고, 창들이 하나씩 톡톡 열리고, 방문자 숫자가 돌아가요 (들어올 때 한 번만)
+   · 메뉴를 옮기면: 새 창이 제목 막대부터 또각또각 내려와요
+   · 어디든 누르면: 누른 자리에서 도트 하트가 톡 터져요 (클릭 미는 더 크게)
+   · 꾸미기 모드이거나, 컴퓨터·휴대폰 설정에서 "동작 줄이기"를 켠 사람에게는 움직이지 않아요
+   도트 글씨가 번지지 않게 늘 1px 단위로, 한 장면씩 딱딱 끊어서 움직여요.
+   메뉴 아이콘 · 꿀벌 · 음악 막대 · 로그인 창처럼 늘 같은 움직임은 style.css 31번에 있어요. */
+
+const MO_STEP = 45;  // 한 장면이 머무는 시간 (1000분의 1초). 키우면 느려져요
+const moReduce = matchMedia('(prefers-reduced-motion: reduce)');
+const moStill = () => moReduce.matches || editing;
+
+let moState = 'wait';  // wait 준비 → done 창들이 열렸음
+let moReady = false;   // 저장된 내용이 화면에 다 그려졌는지
+
+// 장면들을 하나씩 딱딱 끊어서 보여 줘요. 마지막 장면은 원래 모습이라, 끝나면 아무 흔적도 안 남아요
+function playSteps(node, frames, { step = MO_STEP, delay = 0, part } = {}) {
+  return node.animate(
+    frames.map((frame) => ({ ...frame, easing: 'step-end' })),
+    { duration: step * (frames.length - 1), delay, fill: 'backwards', pseudoElement: part },
+  );
+}
+
+// 창을 show 픽셀만큼만 보이게 잘라요 (-14px 은 그림자까지 다 보이게 넉넉히)
+const moClip = (side, show) => `inset(-14px ${side} ${show ? `calc(100% - ${show}px)` : '-14px'})`;
+const MO_BAR = 28;  // 창 제목 막대 높이
+
+// 창에서 지금 화면에 보이는 만큼의 높이 (글이 아주 긴 창도 같은 빠르기로 열리게)
+function moTall(node) {
+  const box = node.getBoundingClientRect();
+  return Math.round(Math.max(90, Math.min(box.height, innerHeight - Math.max(0, box.top))));
+}
+
+// 창 열기. quick 이면 제목 막대는 그대로 두고 안쪽만 내려와요 (메뉴를 옮길 때)
+function openWindow(node, { delay = 0, quick = false } = {}) {
+  const tall = moTall(node);
+  const drop = [
+    { clipPath: moClip('-14px', MO_BAR), translate: '0 0' },
+    { clipPath: moClip('-14px', Math.round(tall * 0.35)), translate: '0 0' },
+    { clipPath: moClip('-14px', Math.round(tall * 0.7)), translate: '0 0' },
+  ];
+  const end = { clipPath: moClip('-14px'), translate: '0 0' };
+  return playSteps(node, quick ? [...drop, end, end] : [
+    { clipPath: 'inset(0 50% 100%)', translate: '0 0' },  // 차례가 올 때까지는 안 보여요
+    { clipPath: moClip('46%', MO_BAR), translate: '0 0' },
+    { clipPath: moClip('24%', MO_BAR), translate: '0 0' },
+    ...drop,
+    { ...end, translate: '0 -4px' },
+    { ...end, translate: '0 2px' },
+    end,
+  ], { delay });
+}
+
+// 창 접기: 제목 막대까지 말려 올라갔다가 가운데로 사라져요. 걸리는 시간을 돌려줘요
+function foldWindow(node) {
+  const tall = moTall(node);
+  const frames = [
+    { clipPath: moClip('-14px', Math.round(tall * 0.6)) },
+    { clipPath: moClip('-14px', Math.round(tall * 0.25)) },
+    { clipPath: moClip('-14px', MO_BAR) },
+    { clipPath: moClip('30%', MO_BAR) },
+    { clipPath: 'inset(0 50% 100%)' },
+  ];
+  playSteps(node, frames).effect.updateTiming({ fill: 'both' });
+  const time = MO_STEP * (frames.length - 1);
+  setTimeout(() => node.getAnimations().forEach((a) => a.cancel()), time + 80);
+  return time;
+}
+
+// 사진 같은 작은 조각들이 하나씩 폴짝 나타나요
+function popItems(nodes, delay = 0) {
+  [...nodes].slice(0, 12).forEach((node, i) => playSteps(node, [
+    { opacity: 0, translate: '0 0' },
+    { opacity: 1, translate: '0 -8px' },
+    { opacity: 1, translate: '0 -5px' },
+    { opacity: 1, translate: '0 2px' },
+    { opacity: 1, translate: '0 0' },
+  ], { delay: delay + i * 55 }));
+}
+const moCards = (page) => page.querySelectorAll('.recent-photos .thumb, .gallery .photo-card');
+
+// 메뉴를 옮겼을 때: 새 페이지 창이 열려요 (홈은 메인 그림 창도 같이)
+function enterPage(name) {
+  if (moState !== 'done' || moStill()) return;
+  const page = $(`page-${name}`);
+  [name === 'home' ? $('home-hero') : null, page].filter(Boolean).forEach((node, i) => {
+    node.getAnimations().forEach((a) => a.cancel());  // 빨리 연달아 누르면 처음부터 다시
+    openWindow(node, { delay: i * 90, quick: true });
+  });
+  popItems(moCards(page), 130);
+}
+
+// 제목 글자가 하나씩 통통 튀어나오고, 마지막에 리본이 톡 얹혀요
+function hopTitle(delay) {
+  const logo = document.querySelector('.site-title .site-logo');
+  const text = logo.textContent;
+  const letters = [...text].map((char) => el('span', 'site-logo', char));
+  logo.dataset.moving = '1';
+  logo.classList.remove('site-logo');  // 분홍 물감은 글자마다 따로 칠해요
+  logo.replaceChildren(...letters);
+  const hops = letters.map((letter, i) => {
+    letter.style.position = 'relative';
+    return playSteps(letter, [
+      { opacity: 0, top: '0px' },
+      { opacity: 1, top: '8px' },
+      { opacity: 1, top: '-10px' },
+      { opacity: 1, top: '-14px' },
+      { opacity: 1, top: '-8px' },
+      { opacity: 1, top: '2px' },
+      { opacity: 1, top: '-3px' },
+      { opacity: 1, top: '0px' },
+    ], { delay: delay + i * 50 }).finished;
+  });
+  playSteps(logo.parentElement, [
+    { opacity: 0, translate: '0 0', rotate: '14deg' },
+    { opacity: 1, translate: '6px -22px', rotate: '40deg' },
+    { opacity: 1, translate: '3px -12px', rotate: '30deg' },
+    { opacity: 1, translate: '0 2px', rotate: '4deg' },
+    { opacity: 1, translate: '0 -3px', rotate: '20deg' },
+    { opacity: 1, translate: '0 0', rotate: '14deg' },
+  ], { delay: delay + letters.length * 50 + 200, step: 60, part: '::after' });
+  Promise.all(hops).catch(() => {}).then(() => {
+    logo.classList.add('site-logo');
+    logo.textContent = text;
+    delete logo.dataset.moving;
+  });
+}
+
+// 방문자 숫자가 도르르 돌다가 왼쪽부터 하나씩 멈춰요
+function rollNumber(node, delay = 0) {
+  const last = node.textContent;
+  if (moStill() || node.dataset.moving || !/\d/.test(last)) return;
+  node.dataset.moving = '1';
+  const total = 8 + last.length * 3;
+  let turn = 0;
+  const tick = () => {
+    turn += 1;
+    if (turn >= total || moStill()) {
+      node.textContent = last;
+      delete node.dataset.moving;
+      return;
+    }
+    const fixed = Math.floor((turn - 8) / 3);  // 여기까지는 멈춘 숫자
+    node.textContent = [...last].map((c, i) => (i < fixed || !/\d/.test(c) ? c : Math.floor(Math.random() * 10))).join('');
+    setTimeout(tick, MO_STEP);
+  };
+  setTimeout(tick, delay);
+}
+
+function rollCounter(delay = 0) {
+  rollNumber($('today-count'), delay);
+  rollNumber($('total-count'), delay + 90);
+}
+
+// 노란 메모지(디데이): 비스듬히 날아와 착 붙어요
+function stickNote(node, delay) {
+  playSteps(node, [
+    { opacity: 0, translate: '0 0', rotate: '-1.5deg' },
+    { opacity: 1, translate: '10px -14px', rotate: '7deg' },
+    { opacity: 1, translate: '4px -6px', rotate: '3deg' },
+    { opacity: 1, translate: '0 2px', rotate: '-4deg' },
+    { opacity: 1, translate: '0 0', rotate: '-1.5deg' },
+  ], { delay, step: 60 });
+}
+
+// 숨겨 둔 창들을 보여 줘요 (loading... 창은 사라져요)
+function showWindows() {
+  moState = 'done';
+  document.body.classList.remove('mo-wait');
+}
+
+// 시작 움직임. hold: 인트로 창이 접히기를 기다리는 시간
+async function startOpening(hold = 0) {
+  if (moState !== 'wait' || introOpen) return;
+  if (moStill()) {
+    showWindows();
+    return;
+  }
+  if (!moReady) {
+    // 내용이 아직 안 왔어요: 오면 init 이 다시 불러 줘요. 4초가 지나면 그냥 보여 줘요
+    setTimeout(() => { if (moState === 'wait' && !introOpen) showWindows(); }, 4000);
+    return;
+  }
+  moState = 'open';
+  // 제목 글꼴이 늦게 와서 모양이 중간에 바뀌지 않게 (0.7초까지만 기다려요)
+  await Promise.race([
+    document.fonts.load('700 48px Galmuri11', SITE_NAME).catch(() => {}),
+    new Promise((resolve) => { setTimeout(resolve, 700); }),
+  ]);
+  showWindows();
+  if (moStill()) return;
+
+  hopTitle(hold);
+  // 화면에 보이는 창만 차례로 열어요 (아래쪽 창은 처음부터 열려 있어요)
+  const page = $(`page-${currentPage}`);
+  const message = document.querySelector('.msg-window');
+  const windows = [
+    document.querySelector('.site-head .tabs'),
+    document.querySelector('.side'),
+    $('home-hero'),
+    page,
+    ...document.querySelectorAll('.side-stack > .widget:not(.msg-window)'),
+    document.querySelector('.side-banners'),
+    message,  // 새 메시지는 알림창처럼 맨 나중에
+  ].filter((node) => {
+    const box = node.getBoundingClientRect();
+    return box.height && box.top < innerHeight && box.bottom > 0;
+  });
+  let at = hold + 120;
+  windows.forEach((node) => {
+    if (node.matches('.dday-window')) stickNote(node, at);
+    else openWindow(node, { delay: at });
+    if (node === page) setTimeout(() => popItems(moCards(page), 180), at);
+    if (node === message) {
+      // 띵동! 하고 좌우로 살짝 떨려요
+      const shake = ['0 0', '-4px 0', '4px 0', '-3px 0', '3px 0', '0 0'].map((translate) => ({ translate }));
+      setTimeout(() => { if (!moStill()) playSteps(node, shake); }, at + MO_STEP * 8);
+    }
+    at += 85;
+  });
+  popItems([document.querySelector('.fake-search')], hold + 420);
+  rollCounter(hold + 200);
+  setTimeout(snapAll, at + 700);  // 움직이는 중에 잰 글자 자리가 있으면 다시 맞춰요
+}
+
+/* 누른 자리에서 도트 하트가 톡 터져요. 글 쓰는 칸 안에서는 쉬어요 */
+const BURST_BITS = [
+  ['is-heart', 14, 12],
+  ['is-pink', 18, 18],
+  ['is-heart', 21, 18],
+  ['is-yellow', 18, 18],
+  ['is-star', 18, 16],
+];
+const BURST_SKIP = 'form, input, textarea, select, [contenteditable], .wysiwyg';
+
+function heartBurst(event) {
+  if (moStill() || !(event.target instanceof Element) || event.target.closest(BURST_SKIP)) return;
+  if (event.clientX >= document.documentElement.clientWidth) return;  // 스크롤 막대를 누른 것
+  const toy = event.target.closest('.clicker-stage');
+  const reach = toy ? 104 : 64;       // 얼마나 멀리 날아가는지 (px)
+  const count = toy ? 15 : 10;        // 조각 개수
+  const big = toy ? 64 : 48;          // 가운데 큰 하트
+  const box = el('span', 'mo-burst');
+  box.setAttribute('aria-hidden', 'true');
+  box.style.left = `${Math.round(event.clientX)}px`;
+  box.style.top = `${Math.round(event.clientY)}px`;
+
+  const bit = (kind, w, h) => {
+    const node = el('i', kind);
+    node.style.cssText = `width:${w}px;height:${h}px;left:${-Math.floor(w / 2)}px;top:${-Math.floor(h / 2)}px`;
+    box.append(node);
+    return node;
+  };
+  // 가운데 하트: 작게 → 크게 → 터져서 사라져요
+  const heart = bit('is-big', big, big);
+  const size = (px) => ({ opacity: 1, width: `${px}px`, height: `${px}px`, left: `${-px / 2}px`, top: `${-px / 2}px` });
+  playSteps(heart, [size(16), size(32), size(big), size(big), { ...size(big), opacity: 0 }, { ...size(big), opacity: 0 }]);
+  heart.style.opacity = 0;
+
+  // 조각들: 사방으로 튀었다가 살짝 떨어지면서 깜빡 사라져요
+  const turn = Math.random() * Math.PI * 2;
+  for (let i = 0; i < count; i += 1) {
+    const [kind, w, h] = BURST_BITS[i % BURST_BITS.length];
+    const angle = turn + (i / count) * Math.PI * 2;
+    const far = reach * (i % 2 ? 1 : 0.72);
+    const at = (part, fall = 0) => `${Math.round(Math.cos(angle) * far * part)}px ${Math.round(Math.sin(angle) * far * part + fall)}px`;
+    const node = bit(kind, w, h);
+    node.style.opacity = 0;
+    playSteps(node, [
+      { opacity: 0, translate: at(0) },
+      { opacity: 1, translate: at(0.35) },
+      { opacity: 1, translate: at(0.65) },
+      { opacity: 1, translate: at(0.85) },
+      { opacity: 1, translate: at(0.96) },
+      { opacity: 1, translate: at(1) },
+      { opacity: 1, translate: at(1, 3) },
+      { opacity: 0, translate: at(1, 6) },
+      { opacity: 1, translate: at(1, 10) },
+      { opacity: 0, translate: at(1, 14) },
+    ], { delay: MO_STEP });
+  }
+  // 창(dialog)이 떠 있으면 그 안에 넣어야 창 위에 보여요
+  (event.target.closest('dialog[open]') || document.body).append(box);
+  setTimeout(() => box.remove(), MO_STEP * 12);
+}
+
+// 마우스는 누르는 순간, 손가락은 뗄 때 (화면을 밀어 넘길 때는 안 나와요)
+document.addEventListener('pointerdown', (event) => {
+  if (event.pointerType === 'mouse' && event.button === 0) heartBurst(event);
+}, { capture: true, passive: true });
+document.addEventListener('pointerup', (event) => {
+  if (event.pointerType !== 'mouse') heartBurst(event);
+}, { capture: true, passive: true });
+
+
 /* ---------- 글자 줄 맞추기 (longlivethechampion 홈피와 같은 방식) ----------
    도트 글꼴은 화면 점에 딱 맞아야 또렷해요. 그런데 두 가지 때문에 반 칸(0.5px) 자리에 놓이면 번져 보여요.
      1) 가운데 정렬: 줄이 통째로 반 칸 어긋나요
      2) 이모지: 폭이 16.48px 처럼 딱 떨어지지 않아서, 그 뒤 글자가 모두 어긋나요
    그런 자리를 찾아 바로 왼쪽 칸으로 살짝 옮겨요 (글 내용은 그대로예요). */
 // 손대지 않는 곳: 글 쓰는 칸 · 흘러가는 글씨 · 코드 · 비스듬히 기울인 칸
-const SNAP_SKIP = '[contenteditable], .wysiwyg, textarea, select, svg, pre, marquee, .ticker-track, .dday-window, .recent-photos .thumb, script, style';
+const SNAP_SKIP = '[data-moving], [contenteditable], .wysiwyg, textarea, select, svg, pre, marquee, .ticker-track, .dday-window, .recent-photos .thumb, script, style';
 // 한글·영문·숫자가 아닌 글자 (이모지·특수기호). 다른 글꼴로 그려져서 폭이 딱 떨어지지 않을 수 있어요
 const SNAP_ODD = /[^\x00-\x7Fㄱ-ㆎ가-힣]/;
 // 이모지 하나가 여러 글자로 되어 있어도 중간에서 자르지 않게, 눈에 보이는 글자 단위로 나눠요
