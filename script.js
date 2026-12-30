@@ -128,10 +128,10 @@ function formatShort(value) {
    브라우저가 HTML로 넣어 주지 않아요. 그래서 혹시 어디선가 나쁜 글자가 새어 들어와도
    화면 코드로 바뀌지 못해요. (이 기능이 없는 브라우저에서는 그냥 예전처럼 돌아가요)
    · html: 거르개(RichText)를 거쳤거나, 우리가 직접 만든 HTML만 넣어요
-   · scriptURL: 아래 목록에 있는 주소만 스크립트로 불러올 수 있어요 (지금은 하나도 없어요.
-     나중에 캡차를 붙이면 그 주소를 더해요) */
+   · scriptURL: 아래 목록에 있는 주소만 스크립트로 불러올 수 있어요 (지금은 사람 확인(캡차)
+     하나뿐이에요) */
 const TT = (() => {
-  const SCRIPTS = [];
+  const SCRIPTS = ['https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'];
   const tt = window.trustedTypes;
   if (!tt || !tt.createPolicy) return { html: (s) => String(s), scriptURL: (u) => String(u) };
   const policy = tt.createPolicy('minihome', {
@@ -1524,6 +1524,7 @@ function setOwner(on) {
   renderAll();
   // 로그인·로그아웃하면 비밀글처럼 주인만 보는 내용이 달라지니 다시 불러와요
   if (changed) reloadPrivateLists();
+  if (changed) refreshMember();  // 방명록 쓰는 칸 (주인 / 회원 / 손님)도 다시 맞춰요
   updateTabBadges();
   noteSeen();
 }
@@ -1599,33 +1600,247 @@ $('logout').addEventListener('click', logout);
 $('foot-logout').addEventListener('click', logout);
 
 // 주인 로그인 창
+//   1단계 이메일·비밀번호 → (인증 앱을 등록해 뒀으면) 2단계 인증 앱 숫자 6자리
 const loginDialog = $('login');
+let loginStep = 'password';  // 'password' | 'code'
+let loginDone = false;       // 로그인까지 다 끝났는지 (창을 닫을 때 반쯤 된 로그인을 지울지 정해요)
 
-function openLogin() {
+function showLoginStep(step) {
+  loginStep = step;
+  const pw = step === 'password';
+  $('login-pw-step').hidden = !pw;
+  $('login-email').disabled = !pw;
+  $('login-password').disabled = !pw;
+  $('login-code-step').hidden = pw;
+  $('login-code').disabled = pw;
+  $('login-code').required = !pw;
+  $('login-code').value = '';
+  $('login-submit').textContent = pw ? '로그인' : '확인';
+  (pw ? $('login-email') : $('login-code')).focus();
+}
+
+async function openLogin() {
+  loginDone = false;
   $('login-msg').textContent = '';
   loginDialog.showModal();
-  $('login-email').focus();
+  // 비밀번호까지는 해 둔 로그인이 남아 있으면 바로 숫자 칸으로 가요
+  if (await Store.needsCode()) {
+    showLoginStep('code');
+    $('login-msg').textContent = '휴대폰 인증 앱에 보이는 숫자 6자리를 넣어 주세요.';
+  } else {
+    showLoginStep('password');
+  }
 }
 
 $('login-cancel').addEventListener('click', () => loginDialog.close());
 
-$('login-form').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const submit = form.querySelector('[type="submit"]');
-  submit.disabled = true;
-  $('login-msg').textContent = '확인하는 중…';
+// 숫자를 넣다가 창을 닫으면, 비밀번호까지만 된 로그인은 이 브라우저에서 지워요
+loginDialog.addEventListener('close', () => {
+  if (!loginDone && loginStep === 'code') Store.cancelSignIn().then(refreshMember);
+  $('login-form').reset();
+});
 
-  const result = await Store.signIn(form.elements.email.value.trim(), form.elements.password.value);
-  submit.disabled = false;
-  if (!result.ok) {
-    $('login-msg').textContent = result.message;
-    return;
-  }
-  form.reset();
+function loginSucceeded() {
+  loginDone = true;
   loginDialog.close();
   setOwner(true);
   ownerMessage('주인으로 로그인했어요 ♥ 이제 글쓰기 버튼이 보여요');
+}
+
+$('login-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = $('login-submit');
+  if (submit.disabled) return;
+  submit.disabled = true;
+  $('login-msg').textContent = '확인하는 중…';
+
+  if (loginStep === 'code') {
+    const result = await Store.verifyLoginCode($('login-code').value.trim());
+    submit.disabled = false;
+    if (result.ok) { loginSucceeded(); return; }
+    if (result.retry) {
+      $('login-msg').textContent = result.message;
+      $('login-code').select();
+      return;
+    }
+    showLoginStep('password');
+    $('login-msg').textContent = result.message;
+    return;
+  }
+
+  const result = await withCaptcha(
+    (token) => Store.signIn(form.elements.email.value.trim(), form.elements.password.value, token),
+    $('login-captcha'), $('login-msg'),
+  );
+  submit.disabled = false;
+  if (result.needCode) {
+    form.elements.password.value = '';
+    showLoginStep('code');
+    $('login-msg').textContent = '비밀번호가 맞아요. 이제 휴대폰 인증 앱에 보이는 숫자 6자리를 넣어 주세요.';
+    return;
+  }
+  if (!result.ok) {
+    $('login-msg').textContent = result.message;
+    refreshMember();  // 회원으로 로그인돼 있었다면 로그인이 풀렸을 수 있어요
+    return;
+  }
+  loginSucceeded();
+});
+
+
+/* ---------- 2단계 인증 등록 창 (꾸미기 띠의 "2단계 인증") ----------
+   휴대폰 인증 앱(Google Authenticator 같은 것)으로 QR을 찍어 등록해 두면,
+   다음 로그인부터는 비밀번호 다음에 인증 앱 숫자 6자리까지 넣어야 주인이 돼요.
+   한 번 로그인한 브라우저는 로그아웃하기 전까지 다시 묻지 않아요. */
+const mfaDialog = $('mfa');
+let mfaPending = null;  // 등록하다 만 인증 앱 id (창을 닫으면 지워요)
+
+function mfaNote(text) {
+  return el('p', 'mfa-note', text);
+}
+
+function mfaActions(...buttons) {
+  const row = el('div', 'form-actions');
+  row.append(...buttons);
+  return row;
+}
+
+const closeMfaButton = () => button('닫기', 'mini-btn', () => mfaDialog.close());
+
+async function renderMfa() {
+  const body = $('mfa-body');
+  if (Store.practice) {
+    body.replaceChildren(mfaNote('연습 모드에서는 켤 수 없어요. Supabase에 연결하면 쓸 수 있어요.'), mfaActions(closeMfaButton()));
+    return;
+  }
+  body.replaceChildren(mfaNote('확인하는 중…'));
+  let status;
+  try {
+    status = await Store.mfaStatus();
+  } catch {
+    body.replaceChildren(mfaNote('불러오지 못했어요. 잠시 뒤에 다시 해 주세요.'), mfaActions(closeMfaButton()));
+    return;
+  }
+
+  if (status.on) {
+    const msg = el('p', 'login-msg');
+    const off = confirmButton('인증 앱 끄기', 'mini-btn danger', '정말 끄기?', async () => {
+      if (await Store.turnOffMfa()) {
+        ownerMessage('2단계 인증을 껐어요. 다음 로그인부터는 비밀번호만 넣어요.');
+        renderMfa();
+      } else {
+        msg.textContent = '끄지 못했어요. 로그아웃한 뒤 인증 앱 숫자까지 넣고 다시 로그인해서 해 주세요.';
+      }
+    });
+    body.replaceChildren(
+      el('p', 'mfa-state is-on', '✓ 켜져 있어요'),
+      mfaNote('로그인할 때 비밀번호 다음에 휴대폰 인증 앱의 숫자 6자리를 넣어요. 한 번 로그인한 브라우저는 로그아웃하기 전까지 다시 묻지 않아요.'),
+      mfaNote('휴대폰을 바꿀 때는 여기서 끈 다음, 새 휴대폰으로 다시 켜요.'),
+      msg,
+      mfaActions(off, closeMfaButton()),
+    );
+    return;
+  }
+
+  const start = button('인증 앱 등록하기', 'btn', async () => {
+    start.disabled = true;
+    try {
+      renderMfaSetup(await Store.startMfaSetup());
+    } catch {
+      start.disabled = false;
+      msg.textContent = '등록을 시작하지 못했어요. 잠시 뒤에 다시 해 주세요.';
+    }
+  });
+  const msg = el('p', 'login-msg');
+  body.replaceChildren(
+    el('p', 'mfa-state', '꺼져 있어요'),
+    mfaNote('켜 두면 비밀번호가 새어 나가도, 휴대폰이 없는 사람은 주인으로 들어올 수 없어요.'),
+    mfaNote('먼저 휴대폰에 인증 앱(Google Authenticator, Microsoft Authenticator 같은 것)을 깔아 두세요.'),
+    msg,
+    mfaActions(closeMfaButton(), start),
+  );
+}
+
+function renderMfaSetup({ factorId, qr, secret }) {
+  mfaPending = factorId;
+  const body = $('mfa-body');
+
+  // Supabase가 만든 QR 그림 (data: 주소라 바깥에 아무것도 보내지 않아요)
+  // 그림 글자 속 #, % 같은 게 주소를 끊지 않게 한 번 더 감싸요
+  const qrImg = el('img', 'mfa-qr');
+  const SVG_HEAD = 'data:image/svg+xml;utf-8,';
+  qrImg.src = String(qr).startsWith(SVG_HEAD)
+    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(String(qr).slice(SVG_HEAD.length))}`
+    : String(qr);
+  qrImg.alt = '인증 앱으로 찍을 QR 코드';
+
+  const key = el('code', 'mfa-secret', secret.replace(/(.{4})/g, '$1 ').trim());
+  const copy = button('복사', 'mini-btn', async () => {
+    try {
+      await navigator.clipboard.writeText(secret);
+      copy.textContent = '복사했어요';
+    } catch {
+      copy.textContent = '복사 못 했어요';
+    }
+  });
+  const keyRow = el('div', 'mfa-key');
+  keyRow.append(key, copy);
+
+  const form = el('form', 'mfa-form');
+  const code = el('input', 'edit-input code-input');
+  code.type = 'text';
+  code.inputMode = 'numeric';
+  code.autocomplete = 'one-time-code';
+  code.pattern = '[0-9]{6}';
+  code.maxLength = 6;
+  code.required = true;
+  code.placeholder = '000000';
+  code.setAttribute('aria-label', '인증 앱 숫자 6자리');
+  const msg = el('p', 'login-msg');
+  msg.setAttribute('aria-live', 'polite');
+  const done = el('button', 'btn', '등록 끝내기');
+  done.type = 'submit';
+  form.append(code, msg, mfaActions(button('그만두기', 'mini-btn', () => mfaDialog.close()), done));
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (done.disabled) return;
+    done.disabled = true;
+    msg.textContent = '확인하는 중…';
+    const result = await Store.finishMfaSetup(factorId, code.value.trim());
+    done.disabled = false;
+    if (!result.ok) {
+      msg.textContent = result.message;
+      code.select();
+      return;
+    }
+    mfaPending = null;
+    ownerMessage('2단계 인증을 켰어요 ♥ 다음 로그인부터는 인증 앱 숫자도 넣어요');
+    renderMfa();
+  });
+
+  body.replaceChildren(
+    mfaNote('1. 휴대폰 인증 앱에서 [+] → QR 코드 스캔으로 아래 그림을 찍어요.'),
+    qrImg,
+    mfaNote('QR을 못 찍으면 [설정 키 입력]에 이 키를 넣어요. 이 키는 비밀번호처럼 남에게 보여 주지 마세요.'),
+    keyRow,
+    mfaNote(`2. 인증 앱에 생긴 ${SITE_NAME} 숫자 6자리를 넣어요.`),
+    form,
+  );
+  code.focus();
+}
+
+mfaDialog.addEventListener('close', () => {
+  // 숫자를 확인하기 전에 닫으면, 하다 만 등록은 지워요
+  if (mfaPending) Store.cancelMfaSetup(mfaPending);
+  mfaPending = null;
+  $('mfa-body').replaceChildren();
+});
+
+$('mfa-open').addEventListener('click', () => {
+  mfaDialog.showModal();
+  renderMfa();
 });
 
 // 화면 맨 위 알림 띠 (연결 문제 같은 것)
@@ -1672,7 +1887,7 @@ function renderInlineText(boxId, key, placeholder, maxLength = 30) {
 document.querySelectorAll('[data-go]').forEach((link) => {
   link.addEventListener('click', () => {
     showPage(link.dataset.go);
-    if (link.dataset.go === 'guestbook') $('gb-writer').focus();
+    if (link.dataset.go === 'guestbook' && !$('gb-form').hidden) (member ? $('gb-message') : $('gb-writer')).focus();
   });
 });
 
@@ -4233,10 +4448,14 @@ function updateTabBadges() {
 
 
 /* ---------- 13. 방명록 ----------
-   누구나 쓸 수 있고, 지우기는 주인이 편집 모드에서만 할 수 있어요. */
+   누구나 읽고, 쓰기는 회원만 (supabase/members.sql 을 돌리기 전에는 누구나 쓸 수 있어요).
+   지우기·차단은 주인만 할 수 있어요. */
+
+let member = null;  // 로그인한 회원 { nickname, banned } / 아니면 null
 
 /* ---------- 13-1. 댓글 (방명록 · 사진 · 게시판 글) ----------
-   손님 누구나 이름을 적고 댓글을 달 수 있어요. 지우기는 주인만.
+   누구나 읽고, 달기는 회원만 (이름은 닉네임으로 저절로 붙어요). 지우기·차단은 주인만.
+   회원제를 켜기 전에는 손님 누구나 이름을 적고 달 수 있어요.
    주인으로 로그인해서 달면 이름 칸 없이 "주인" 표시가 붙어요.
    (Supabase에 comments 표를 만들기 전에는 댓글 칸이 아예 안 보여요) */
 
@@ -4256,11 +4475,17 @@ async function reloadComments() {
   } catch {
     commentsReady = false;
   }
+  renderCommentPlaces();
+  updateTabBadges();
+}
+
+// 댓글이 들어가는 곳(방명록 · 게시판 · 사진첩)을 다시 그려요
+function renderCommentPlaces() {
   renderGuestbook();
   renderBoard();
   renderGallery();
-  updateTabBadges();
 }
+
 
 function newCommentsOn(target) {
   return owner && (comments.get(target) || []).some((c) => !c.byOwner && isUnseen(commentArea(target), c.createdAt));
@@ -4277,6 +4502,140 @@ function forgetComments(target) {
   Store.removeCommentsFor(target);
 }
 
+/* ---------- 손님 글 지키기: 사람 확인(캡차) · 주인 이름 흉내 막기 ----------
+   손님이 방명록·댓글·타임캡슐을 보낼 때, Cloudflare Turnstile이 "사람 맞아요" 표를 줘요.
+   보통은 아무것도 안 보이고 지나가고, 수상할 때만 체크 칸이 잠깐 떠요.
+   Cloudflare 코드는 손님이 처음 글을 보낼 때만 불러와요 (주인 화면에는 안 들어와요).
+   config.js 의 TURNSTILE_SITEKEY 가 비어 있으면 확인 없이 예전처럼 보내요. */
+const Captcha = (() => {
+  const SITEKEY = (typeof TURNSTILE_SITEKEY === 'string' ? TURNSTILE_SITEKEY : '').trim();
+  const SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+  let loading = null;
+
+  function load() {
+    if (window.turnstile) return Promise.resolve(window.turnstile);
+    if (!loading) {
+      loading = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = TT.scriptURL(SCRIPT);
+        s.async = true;
+        s.onload = () => (window.turnstile ? resolve(window.turnstile) : reject(new Error('no turnstile')));
+        s.onerror = () => reject(new Error('load failed'));
+        document.head.append(s);
+      }).catch((e) => { loading = null; throw e; });
+    }
+    return loading;
+  }
+
+  // action: 'guestbook' | 'comment' | 'capsule' (저장소가 같은 칸의 표인지 확인해요)
+  // slot: 확인 칸이 떠야 할 때 들어갈 자리. 설정이 없으면 null, 실패하면 오류를 던져요
+  async function token(action, slot) {
+    if (!SITEKEY) return null;
+    const ts = await load();
+    return new Promise((resolve, reject) => {
+      const box = el('div', 'captcha-box');
+      slot.append(box);
+      let id = null;
+      let timer = null;
+      let done = false;
+      const finish = (fn, value) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { if (id !== null) ts.remove(id); } catch { /* 이미 사라졌어요 */ }
+        box.remove();
+        fn(value);
+      };
+      timer = setTimeout(() => finish(reject, new Error('timeout')), 120000);
+      try {
+        id = ts.render(box, {
+          sitekey: SITEKEY,
+          action,
+          appearance: 'interaction-only',
+          size: box.clientWidth < 300 ? 'compact' : 'normal',  // 좁은 휴대폰에서는 작은 칸으로 (보통 칸은 폭이 300px)
+          theme: 'light',
+          language: 'ko',
+          callback: (t) => finish(resolve, t),
+          'error-callback': () => { finish(reject, new Error('captcha error')); return true; },
+          'expired-callback': () => finish(reject, new Error('expired')),
+          'timeout-callback': () => finish(reject, new Error('timeout')),
+        });
+      } catch (e) {
+        finish(reject, e);
+      }
+    });
+  }
+
+  return { token, enabled: () => Boolean(SITEKEY) };
+})();
+
+// 손님 글 보내기 직전: 사람 확인 표 받기. 주인이거나 캡차가 꺼져 있으면 null
+// 실패하면 status에 안내를 적고 false를 돌려줘요
+async function guestToken(action, slot, status) {
+  if (canWrite() || !Captcha.enabled()) return null;
+  status.textContent = '사람인지 확인하는 중… (체크 칸이 뜨면 눌러 주세요)';
+  try {
+    return await Captcha.token(action, slot);
+  } catch {
+    status.textContent = '사람 확인을 하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.';
+    return false;
+  }
+}
+
+// 로그인·가입처럼 Supabase 로그인 쪽에 보낼 때: 그쪽에 캡차가 켜져 있으면 표를 받아서 한 번 더 보내요
+// (꺼져 있으면 Cloudflare 코드를 아예 안 불러와요)
+async function withCaptcha(send, slot, status) {
+  const first = await send(null);
+  if (!first.captcha || !Captcha.enabled()) return first;
+  const before = status.textContent;
+  status.textContent = '사람인지 확인하는 중… (체크 칸이 뜨면 눌러 주세요)';
+  let token;
+  try {
+    token = await Captcha.token('auth', slot);
+  } catch {
+    return { ok: false, message: '사람 확인을 하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.' };
+  }
+  status.textContent = before;
+  return send(token);
+}
+
+// 손님 글이 거절됐을 때 보여 줄 말
+function guestFailMessage(what) {
+  switch (Store.writeProblem()) {
+    case 'login': return '로그인이 풀렸어요. 다시 로그인해 주세요.';
+    case 'banned': return '차단된 계정이라 글을 남길 수 없어요.';
+    case 'reserved_name': return '주인 이름이나 "주인 · 관리자" 같은 이름은 쓸 수 없어요. 다른 이름을 적어 주세요.';
+    case 'rate_limit': return '지금 글이 너무 많이 들어와서 잠깐 쉬는 중이에요. 조금 뒤에 다시 해 주세요.';
+    case 'captcha': return '사람 확인이 안 됐어요. 다시 한 번 눌러 주세요.';
+    default: return `${what} 잠시 뒤에 다시 해 주세요.`;
+  }
+}
+
+// 손님이 쓰면 안 되는 이름인지 (저장소 supabase/captcha.sql 과 같은 규칙. 최종 판단은 저장소가 해요)
+const RESERVED_NAMES = ['주인', '주인장', '홈피주인', '관리자', '운영자', 'owner', 'admin', 'administrator'];
+const normalizeName = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9가-힣ㄱ-ㅎㅏ-ㅣ]/g, '');
+function isReservedName(name) {
+  const n = normalizeName(name);
+  if (!n) return false;
+  return [state.ownerName || DEFAULTS.ownerName, ...RESERVED_NAMES].some((x) => normalizeName(x) === n);
+}
+const RESERVED_NAME_MSG = '주인 이름이나 "주인 · 관리자" 같은 이름은 쓸 수 없어요. 다른 이름을 적어 주세요.';
+
+// 주인만: 회원 차단 / 차단 풀기 단추 (방명록 글·댓글 옆). 차단되면 방명록·댓글을 더 못 남겨요
+function banButton(memberId, name, banned) {
+  return confirmButton(banned ? '차단 풀기' : '차단', 'gb-del', banned ? '정말 풀기?' : '정말 차단?', async () => {
+    if (!(await Store.setMemberBanned(memberId, !banned))) {
+      ownerMessage('차단 설정을 바꾸지 못했어요 ✕', { stay: true });
+      return;
+    }
+    // 그 회원이 쓴 방명록·댓글 모두에 표시를 맞춰요
+    state.guestbook.forEach((e) => { if (e.memberId === memberId) e.banned = !banned; });
+    comments.forEach((items) => items.forEach((c) => { if (c.memberId === memberId) c.banned = !banned; }));
+    renderCommentPlaces();
+    ownerMessage(banned ? `${name} 님 차단을 풀었어요` : `${name} 님을 차단했어요. 이제 방명록·댓글을 남길 수 없어요`);
+  });
+}
+
 // 댓글 목록 + 쓰는 칸
 //   folded: true 이면 "댓글 달기"를 눌러야 쓰는 칸이 열려요 (방명록처럼 글이 많은 곳)
 //   title:  위에 붙일 제목 (예: COMMENT)
@@ -4289,6 +4648,8 @@ function commentSection(target, { folded = false, title = '', onChange = () => {
   const list = el('ul', 'comment-list');
   const form = el('form', 'comment-form');
   const mine = canWrite();
+  const gated = Store.membersOn() && !mine && !member;       // 회원제인데 로그인 안 한 손님
+  const banned = !mine && Boolean(member?.banned);
 
   const nameInput = el('input', 'comment-input comment-name-input');
   nameInput.type = 'text';
@@ -4296,11 +4657,12 @@ function commentSection(target, { folded = false, title = '', onChange = () => {
   nameInput.maxLength = 20;
   nameInput.value = localGet(COMMENT_NAME_KEY) || '';
   nameInput.setAttribute('aria-label', '댓글 쓴 사람 이름');
-  nameInput.hidden = mine;  // 주인은 이름 대신 "주인" 표시
+  nameInput.hidden = mine || Boolean(member);  // 주인은 "주인" 표시, 회원은 닉네임이 붙어요
 
   const msgInput = el('input', 'comment-input comment-msg-input');
   msgInput.type = 'text';
-  msgInput.placeholder = mine ? '주인 댓글 달기' : '댓글을 남겨 주세요';
+  msgInput.placeholder = mine ? '주인 댓글 달기' : banned ? '차단된 계정이라 댓글을 달 수 없어요' : member ? `${member.nickname} 님으로 댓글 달기` : '댓글을 남겨 주세요';
+  msgInput.disabled = banned;
   msgInput.maxLength = 300;
   msgInput.setAttribute('aria-label', '댓글 내용');
 
@@ -4308,11 +4670,23 @@ function commentSection(target, { folded = false, title = '', onChange = () => {
   submit.type = 'submit';
   const status = el('p', 'comment-status');
   status.setAttribute('aria-live', 'polite');
-  form.append(nameInput, msgInput, submit, status);
+  const captchaSlot = el('div', 'captcha-slot');  // 사람 확인 칸이 필요할 때만 여기 떠요
+  submit.disabled = banned;
+  if (gated) {
+    // 로그인 안 한 손님: 쓰는 칸 대신 로그인 / 회원가입
+    form.classList.add('is-gate');
+    form.append(
+      el('span', '', '댓글은 회원만 달 수 있어요.'),
+      button('로그인', 'link-btn', () => openMember('login')),
+      button('회원가입', 'link-btn', () => openMember('signup')),
+    );
+  } else {
+    form.append(nameInput, msgInput, submit, captchaSlot, status);
+  }
 
   const toggle = folded ? button('', 'comment-toggle', () => {
     form.hidden = !form.hidden;
-    if (!form.hidden) (nameInput.hidden || nameInput.value ? msgInput : nameInput).focus();
+    if (!form.hidden && !gated) (nameInput.hidden || nameInput.value ? msgInput : nameInput).focus();
     drawCount();
   }) : null;
   if (folded) form.hidden = true;
@@ -4329,6 +4703,7 @@ function commentSection(target, { folded = false, title = '', onChange = () => {
       const li = el('li', c.byOwner ? 'comment is-owner' : 'comment');
       const head = el('div', 'comment-head');
       head.append(el('strong', 'comment-name', c.name));
+      if (canWrite() && c.banned) head.append(el('span', 'gb-banned', '차단됨'));
       if (c.byOwner) head.append(el('span', 'owner-mark', '(주인)'));  // 주인이 단 댓글 표시
       if (!c.byOwner && isUnseen(commentArea(target), c.createdAt)) head.append(unseenChip());
       head.append(el('span', 'comment-date', formatDateTime(c.createdAt)));
@@ -4342,6 +4717,7 @@ function commentSection(target, { folded = false, title = '', onChange = () => {
             ownerMessage('댓글을 지우지 못했어요 ✕', { stay: true });
           }
         }));
+        if (c.memberId) head.append(banButton(c.memberId, c.name, Boolean(c.banned)));
       }
       li.append(head, el('p', 'comment-text', c.message));
       return li;
@@ -4352,22 +4728,32 @@ function commentSection(target, { folded = false, title = '', onChange = () => {
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (gated) return;
     const byOwner = canWrite();
-    const name = byOwner ? (state.ownerName || '주인').trim().slice(0, 20) || '주인' : nameInput.value.trim();
+    const name = byOwner ? (state.ownerName || '주인').trim().slice(0, 20) || '주인' : member ? member.nickname : nameInput.value.trim();
     const message = msgInput.value.trim();
     if (!name) { nameInput.focus(); return; }
     if (!message) { msgInput.focus(); return; }
+    if (!byOwner && !member && isReservedName(name)) {
+      status.textContent = RESERVED_NAME_MSG;
+      nameInput.focus();
+      return;
+    }
+    if (submit.disabled) return;
 
     submit.disabled = true;
+    const token = await guestToken('comment', captchaSlot, status);
+    if (token === false) { submit.disabled = false; return; }
     status.textContent = '다는 중…';
-    const added = await Store.addComment(target, name, message, byOwner);
+    const added = await Store.addComment(target, name, message, byOwner, token);
     submit.disabled = false;
     if (!added) {
-      status.textContent = '댓글을 달지 못했어요. 잠시 뒤에 다시 해 주세요.';
+      status.textContent = guestFailMessage('댓글을 달지 못했어요.');
+      memberTrouble();
       return;
     }
     status.textContent = '';
-    if (!byOwner) localSet(COMMENT_NAME_KEY, name);
+    if (!byOwner && !member) localSet(COMMENT_NAME_KEY, name);
     if (!comments.has(target)) comments.set(target, []);
     comments.get(target).push(added);
     msgInput.value = '';
@@ -4404,6 +4790,7 @@ function lockBadge(text = '비밀글') {
 function reloadPrivateLists() {
   reloadGuestbook();
   reloadCapsules();
+  if (Store.membersOn()) reloadComments();  // 댓글 옆 "차단" 단추에 쓸 회원 번호도 주인에게만 와요
 }
 
 function renderGuestbook() {
@@ -4424,10 +4811,12 @@ function renderGuestbook() {
           ownerMessage('방명록 글을 지우지 못했어요 ✕', { stay: true });
         }
       }));
+      if (entry.memberId) info.append(banButton(entry.memberId, entry.name, entry.banned));
     }
 
     const who = el('span', 'gb-who');
     who.append(el('strong', '', entry.name));
+    if (canWrite() && entry.banned) who.append(el('span', 'gb-banned', '차단됨'));
     if (entry.secret) who.append(lockBadge());
     if (isUnseen('guestbook', entry.createdAt)) who.append(unseenChip());
     else if (isFresh(entry.createdAt)) who.append(freshBadge());
@@ -4449,22 +4838,245 @@ function renderGuestbook() {
   if (nav) $('gb-list').append(nav);
 }
 
+/* ---------- 회원 (방명록 · 댓글 쓰기용) ----------
+   supabase/members.sql 을 돌리면 켜져요. 이메일로 가입하고, 확인 메일의 링크를 눌러야 회원이 돼요.
+   회원 이름은 가입할 때 정한 닉네임으로 저절로 붙어요 (남의 이름으로 못 써요).
+   최종 판단은 저장소가 해요. 여기서는 지금 상태에 맞는 칸을 보여 주기만 해요. */
+
+const NICK_MSG = {
+  taken: '이미 누가 쓰고 있는 닉네임이에요. 다른 걸로 정해 주세요.',
+  reserved: '주인 이름이나 "주인 · 관리자" 같은 이름은 쓸 수 없어요.',
+  invalid: '닉네임은 한글 · 영어 · 숫자로 1~20자까지 적어 주세요.',
+  login: '로그인이 풀렸어요. 다시 로그인해 주세요.',
+  owner: '주인 계정은 회원으로 가입하지 않아도 돼요.',
+  error: '확인하지 못했어요. 잠시 뒤에 다시 해 주세요.',
+};
+
+// 지금 누가 로그인돼 있는지 다시 보고, 쓰는 칸을 맞춰요
+async function refreshMember() {
+  let needNick = null;
+  member = null;
+  if (Store.membersOn() && !loadFailed && !owner) {
+    try {
+      const found = await Store.currentMember();
+      if (found?.needNick) needNick = found.needNick;
+      else member = found;
+    } catch { /* 못 물어봤으면 로그인 안 한 걸로 봐요 */ }
+  }
+  renderGbForm();
+  renderCommentPlaces();
+  // 닉네임을 그새 누가 가져갔으면 새로 정해요
+  if (needNick && !memberDialog.open) {
+    openMember('nick');
+    if (needNick !== 'invalid') $('member-msg').textContent = NICK_MSG[needNick];
+  }
+}
+
+// 글이 거절됐을 때: 로그인이 풀렸거나 차단된 거면 화면도 거기에 맞춰요
+function memberTrouble() {
+  const why = Store.writeProblem();
+  if (Store.membersOn() && (why === 'login' || why === 'banned')) refreshMember();
+}
+
+function renderGbForm() {
+  const gated = Store.membersOn() && !canWrite() && !member;
+  const banned = !canWrite() && Boolean(member?.banned);
+  $('gb-gate').hidden = !gated;
+  $('gb-form').hidden = gated;
+  $('gb-writer').hidden = Boolean(member);
+  $('gb-writer').required = !member;
+  $('gb-message').disabled = banned;
+  $('gb-form').querySelector('[type="submit"]').disabled = banned;
+
+  const me = $('gb-me');
+  me.replaceChildren();
+  if (!member) return;
+  const who = el('span');
+  who.append(el('strong', '', member.nickname), ' 님으로 남겨요');
+  me.append(
+    who,
+    button('로그아웃', 'link-btn', async () => {
+      await Store.signOutMember();
+      $('gb-status').textContent = '';
+      refreshMember();
+    }),
+    // 차단된 회원은 스스로 탈퇴할 수 없어요 (다시 가입해서 차단을 푸는 걸 막아요)
+    ...(banned ? [] : [confirmButton('탈퇴', 'gb-del', '정말 탈퇴? (남긴 글은 남아요)', async () => {
+      const done = await Store.leaveMember();
+      $('gb-status').textContent = done ? '탈퇴했어요. 이메일과 계정을 지웠어요.' : '탈퇴하지 못했어요. 잠시 뒤에 다시 해 주세요.';
+      refreshMember();
+    })]),
+  );
+  if (banned) me.append(el('span', 'gb-banned', '차단된 계정이라 방명록·댓글을 남길 수 없어요'));
+}
+
+// 회원 창: 모드마다 보이는 칸과 글자
+const memberDialog = $('member');
+let memberMode = 'login';
+const MEMBER_MODES = {
+  login: { title: '로그인', submit: '로그인', fields: ['email', 'password'], next: 'signup', nextText: '처음이에요 → 회원가입', forgot: true, note: '' },
+  signup: {
+    title: '회원가입', submit: '가입하기', fields: ['nick', 'email', 'password', 'password2'], next: 'login', nextText: '이미 가입했어요 → 로그인',
+    note: '이메일은 가입 확인 · 로그인 · 비밀번호 찾기에만 쓰고, 다른 사람에게 보이지 않아요. 탈퇴하면 바로 지워져요. 만 14세부터 가입할 수 있어요.',
+  },
+  forgot: { title: '비밀번호 찾기', submit: '메일 보내기', fields: ['email'], next: 'login', nextText: '← 로그인', note: '가입한 이메일로 비밀번호를 다시 정하는 링크를 보내요.' },
+  newpw: { title: '새 비밀번호', submit: '바꾸기', fields: ['password', 'password2'], note: '앞으로 쓸 비밀번호를 정해 주세요.' },
+  nick: { title: '닉네임 정하기', submit: '정하기', fields: ['nick'], note: '글을 남길 때 쓸 닉네임을 정하면 가입이 끝나요.' },
+};
+
+function setMemberMode(mode) {
+  memberMode = mode;
+  const m = MEMBER_MODES[mode];
+  $('member-title').textContent = m.title;
+  $('member-submit').textContent = m.submit;
+  $('member-note').textContent = m.note;
+  $('member-note').hidden = !m.note;
+  $('member-switch').textContent = m.nextText || '';
+  $('member-switch').hidden = !m.next;
+  $('member-forgot').hidden = !m.forgot;
+  $('member-msg').textContent = '';
+  $('member-form').querySelectorAll('[data-field]').forEach((label) => {
+    const on = m.fields.includes(label.dataset.field);
+    const input = label.querySelector('input');
+    label.hidden = !on;
+    input.disabled = !on;
+    input.required = on;
+  });
+  const fresh = m.fields.includes('password2');  // 새로 정하는 비밀번호
+  $('member-password').autocomplete = fresh ? 'new-password' : 'current-password';
+  $('member-password').placeholder = fresh ? '8자 이상' : '';
+}
+
+function openMember(mode) {
+  if (loadFailed) {
+    $('gb-status').textContent = '인터넷 저장소에 연결되지 않았어요. 새로고침해 주세요.';
+    return;
+  }
+  setMemberMode(mode);
+  if (!memberDialog.open) memberDialog.showModal();
+  $('member-form').querySelector('[data-field]:not([hidden]) input')?.focus();
+}
+
+$('gb-login').addEventListener('click', () => openMember('login'));
+$('gb-signup').addEventListener('click', () => openMember('signup'));
+$('member-switch').addEventListener('click', () => openMember(MEMBER_MODES[memberMode].next));
+$('member-forgot').addEventListener('click', () => openMember('forgot'));
+$('member-cancel').addEventListener('click', () => memberDialog.close());
+memberDialog.addEventListener('close', () => $('member-form').reset());
+
+const memberCaptcha = (send) => withCaptcha(send, $('member-captcha'), $('member-msg'));
+
+// 아직 메일 확인을 안 했으면: 확인 메일 다시 보내기
+function resendButton(email) {
+  const again = button('확인 메일 다시 보내기', 'link-btn', async () => {
+    again.disabled = true;
+    const sent = await memberCaptcha((token) => Store.resendConfirm(email, token));
+    $('member-msg').textContent = sent.ok ? '확인 메일을 다시 보냈어요. (안 보이면 스팸함도 봐 주세요)' : sent.message;
+  });
+  return again;
+}
+
+$('member-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const submit = $('member-submit');
+  if (submit.disabled) return;
+  const msg = $('member-msg');
+  const mode = memberMode;
+  const { fields } = MEMBER_MODES[mode];
+  const nickname = $('member-nick').value.trim();
+  const email = $('member-email').value.trim();
+  const password = $('member-password').value;
+
+  if (fields.includes('password2')) {
+    if (password.length < 8) { msg.textContent = '비밀번호는 8자 이상으로 적어 주세요.'; return; }
+    if (password !== $('member-password2').value) { msg.textContent = '비밀번호 두 칸이 서로 달라요.'; return; }
+  }
+
+  submit.disabled = true;
+  msg.textContent = '확인하는 중…';
+  try {
+    if (mode === 'signup') {
+      const nick = await Store.nickStatus(nickname);
+      if (nick !== 'ok') { msg.textContent = NICK_MSG[nick] || NICK_MSG.error; return; }
+      const result = await memberCaptcha((token) => Store.signUpMember(nickname, email, password, token));
+      if (!result.ok) { msg.textContent = result.message; return; }
+      if (!result.signedIn) {
+        $('member-form').reset();
+        setMemberMode('login');
+        msg.textContent = `${email} 로 확인 메일을 보냈어요. 메일의 링크를 누르면 가입이 끝나요. 안 보이면 스팸함도 봐 주세요. (이미 가입한 이메일이면 메일이 안 가요. 바로 로그인해 주세요)`;
+        return;
+      }
+    } else if (mode === 'login') {
+      const result = await memberCaptcha((token) => Store.signInMember(email, password, token));
+      if (!result.ok) {
+        msg.textContent = result.message;
+        if (result.notConfirmed) msg.append(' ', resendButton(email));
+        return;
+      }
+    } else if (mode === 'forgot') {
+      const result = await memberCaptcha((token) => Store.sendPasswordMail(email, token));
+      msg.textContent = result.ok ? '가입한 이메일이 맞으면 메일이 가요. 메일의 링크를 눌러 새 비밀번호를 정해 주세요. (안 보이면 스팸함도 봐 주세요)' : result.message;
+      return;
+    } else if (mode === 'newpw') {
+      const result = await Store.setNewPassword(password);
+      if (!result.ok) { msg.textContent = result.message; return; }
+    } else if (mode === 'nick') {
+      const status = await Store.joinMember(nickname);
+      if (status !== 'ok') { msg.textContent = NICK_MSG[status] || NICK_MSG.error; return; }
+    }
+  } finally {
+    submit.disabled = false;
+  }
+
+  memberDialog.close();
+  await refreshMember();
+  if (member) $('gb-status').textContent = mode === 'newpw' ? '비밀번호를 바꿨어요 ^_^' : `${member.nickname} 님, 반가워요 ^_^`;
+});
+
+// 메일 링크(가입 확인 · 비밀번호 찾기)를 누르고 돌아왔으면 방명록으로 데려가서 이어서 해요
+async function finishMailReturn() {
+  const { kind, error } = Store.mailReturn;
+  await refreshMember();  // 링크로 로그인되기까지 기다려요
+  history.replaceState(null, '', `${location.pathname}#guestbook`);  // 주소를 깔끔하게
+  if (introOpen) closeIntro();
+  showPage('guestbook');
+  if (error) {
+    openMember(kind === 'reset' ? 'forgot' : 'login');
+    $('member-msg').textContent = kind === 'reset'
+      ? '링크가 만료됐거나 이미 쓴 링크예요. 메일을 다시 받아 주세요.'
+      : '링크가 만료됐거나 이미 쓴 링크예요. 로그인해 보고, 안 되면 확인 메일을 다시 받아 주세요.';
+    return;
+  }
+  if (kind === 'reset' && await Store.hasSession()) { openMember('newpw'); return; }
+  if (member) $('gb-status').textContent = `가입이 끝났어요! ${member.nickname} 님, 반가워요 ^_^`;
+  else if (!memberDialog.open) $('gb-status').textContent = '가입 확인이 끝났어요. 로그인해 주세요 ^_^';
+}
+
 $('gb-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
-  const name = form.elements.writer.value.trim();
+  const name = member ? member.nickname : form.elements.writer.value.trim();
   const message = form.elements.message.value.trim();
   const secret = Store.canSecret() && form.elements.secret.checked;
   if (!name || !message) return;
+  if (!canWrite() && !member && isReservedName(name)) {
+    $('gb-status').textContent = RESERVED_NAME_MSG;
+    form.elements.writer.focus();
+    return;
+  }
 
   const submit = form.querySelector('[type="submit"]');
+  if (submit.disabled) return;
   submit.disabled = true;
+  const token = await guestToken('guestbook', $('gb-captcha'), $('gb-status'));
+  if (token === false) { submit.disabled = false; return; }
   $('gb-status').textContent = '남기는 중…';
-  const ok = await Store.addGuestbook(name, message, secret);
+  const ok = await Store.addGuestbook(name, message, secret, token);
   submit.disabled = false;
 
   if (!ok) {
-    $('gb-status').textContent = '방명록을 남기지 못했어요. 잠시 뒤에 다시 해 주세요.';
+    $('gb-status').textContent = guestFailMessage('방명록을 남기지 못했어요.');
+    memberTrouble();
     return;
   }
   $('gb-status').textContent = secret ? '비밀글로 남겼어요. 주인만 볼 수 있어요 ^_^' : '남겼어요. 고마워요 ^_^';
@@ -4622,7 +5234,9 @@ function makeCapsuleForm() {
   const status = el('p', 'gb-status');
   status.setAttribute('aria-live', 'polite');
 
-  form.append(nameInput, message, dateRow, actions, status);
+  const captchaSlot = el('div', 'captcha-slot');  // 사람 확인 칸이 필요할 때만 여기 떠요
+
+  form.append(nameInput, message, dateRow, actions, captchaSlot, status);
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -4638,12 +5252,21 @@ function makeCapsuleForm() {
       return;
     }
 
+    if (!byOwner && isReservedName(name)) {
+      status.textContent = RESERVED_NAME_MSG;
+      nameInput.focus();
+      return;
+    }
+    if (submit.disabled) return;
+
     submit.disabled = true;
+    const token = await guestToken('capsule', captchaSlot, status);
+    if (token === false) { submit.disabled = false; return; }
     status.textContent = '묻는 중…';
-    const ok = await Store.addCapsule({ name, message: text, openOn, secret: secret.checked, byOwner });
+    const ok = await Store.addCapsule({ name, message: text, openOn, secret: secret.checked, byOwner, token });
     submit.disabled = false;
     if (!ok) {
-      status.textContent = '편지를 묻지 못했어요. 잠시 뒤에 다시 해 주세요.';
+      status.textContent = guestFailMessage('편지를 묻지 못했어요.');
       return;
     }
     if (!byOwner) localSet(COMMENT_NAME_KEY, name);
@@ -6165,6 +6788,7 @@ async function init() {
       owner = false;
     }
   }
+  if (!loadFailed) await Store.checkMembers().catch(() => false);  // 방명록·댓글이 회원제인지
   updateOwnerUI();
 
   renderAll();
@@ -6174,6 +6798,8 @@ async function init() {
   reloadGuestbook();
   reloadCapsules();
   reloadComments();
+  if (Store.mailReturn && Store.membersOn()) finishMailReturn();  // 메일 링크로 돌아왔으면 방명록으로
+  else refreshMember();
   setupPlayer();  // 곡이 있으면 유튜브 화면을 미리 준비해 둬요 (누르면 바로 나오게)
 }
 

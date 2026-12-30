@@ -1611,6 +1611,13 @@ body.owner .toolbar:not(.owner-only) {
 
 .comment-status { margin-top: 6px; color: var(--ink-soft); }
 
+/* 회원제인데 로그인 안 한 손님: 쓰는 칸 대신 로그인 / 회원가입 */
+.comment-form.is-gate { gap: 4px 10px; color: var(--ink-soft); }
+
+/* 사람 확인(캡차) 칸: 수상할 때만 Cloudflare 체크 칸이 여기 떠요 */
+.captcha-slot { flex-basis: 100%; }
+.captcha-slot:empty { display: none; }
+
 .form-actions { justify-content: flex-end; margin-top: 14px; }
 
 .item-tools { margin-top: 8px; }
@@ -1715,6 +1722,40 @@ body.owner .toolbar:not(.owner-only) {
 .gb-actions { justify-content: space-between; }
 .gb-secret { display: inline-flex; align-items: center; gap: 6px; }
 .gb-status { color: var(--ink-soft); }
+
+/* 쓰는 칸 바로 아래에 붙는 안내 말 */
+#gb-status { margin: -12px 0 16px; }
+
+/* 회원: 누구 이름으로 쓰는지 + 로그아웃 */
+.gb-me { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--ink-soft); }
+.gb-me:empty { display: none; }
+.gb-me strong { color: var(--pink-hot); }
+.gb-me .gb-del { margin-left: 0; }
+
+/* 로그인 안 한 손님: 회원만 남길 수 있어요 (남기기 칸과 같은 연보라 대화창) */
+.gb-gate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 22px;
+  padding: 12px;
+  border: 2px solid var(--ink);
+  background: var(--lav-soft);
+  box-shadow: inset 2px 2px 0 #fff;
+}
+
+.gb-gate-btns { display: flex; align-items: center; gap: 8px; }
+
+/* 주인에게만 보이는 "차단됨" 표시 */
+.gb-banned {
+  padding: 0 5px;
+  background: var(--ink-soft);
+  color: #fff;
+  font-family: var(--font-small);
+  font-size: 10px;
+}
 
 /* 방명록 글 한 개 = 작은 카드 */
 .gb-entry {
@@ -2418,6 +2459,35 @@ dialog::backdrop { background: rgba(255, 214, 234, 0.6); }
 .login-inner { padding: 0 16px 16px; }
 .login h2.sec-title { margin: 0 -16px 12px; }
 .login-msg { color: #e0336f; }
+
+/* 로그인 1단계(비밀번호) · 2단계(인증 앱 숫자) 칸 */
+.login-step { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+
+/* 인증 앱 숫자 6자리: 크게, 넓게 띄어서 읽기 쉽게 (24px 은 갈무리11 의 딱 두 배라 안 번져요) */
+.login .code-input { width: 100%; font-size: 24px; letter-spacing: 6px; text-align: center; }
+
+/* 회원 창: 회원가입 ↔ 로그인 · 비밀번호 찾기 */
+.member-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-top: 10px; }
+
+/* 2단계 인증 등록 창 */
+.mfa-body,
+.mfa-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.mfa-note { color: var(--ink-soft); line-height: 1.7; }
+.mfa-state { color: var(--ink-soft); font-weight: 700; }
+.mfa-state.is-on { color: var(--pink-hot); }
+.mfa-qr { justify-self: center; width: 184px; height: 184px; padding: 8px; border: 2px solid var(--ink); background: #fff; }
+.mfa-key { display: flex; align-items: center; gap: 8px; }
+.mfa-secret {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px dashed var(--pink);
+  background: var(--pink-pale);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  word-break: break-all;
+  user-select: all;
+}
 
 .lightbox { max-width: 94vw; }
 .lightbox-inner { padding: 0 12px 12px; text-align: center; }
